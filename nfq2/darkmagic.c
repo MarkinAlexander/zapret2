@@ -2172,6 +2172,16 @@ static void fake_snat_apply(struct ip *ip, size_t len, const struct in_addr *new
 			break;
 	}
 }
+// masquerade semantics : rewrite only private (RFC1918) sources.
+// client-bound sends (delayed server-side packets, reverse fakes) keep
+// their public source untouched
+static bool fake_snat_src_private(const struct in_addr *a)
+{
+	uint32_t h = ntohl(a->s_addr);
+	return ((h >> 24) == 10) ||			// 10.0.0.0/8
+		((h >> 20) == 0xAC1) ||			// 172.16.0.0/12
+		((h >> 16) == 0xC0A8);			// 192.168.0.0/16
+}
 // returns true when the packet was rewritten. does nothing if the packet is
 // not valid ipv4, ifout has no ipv4 address or the source already equals it
 static bool fake_snat_rewrite(const char *ifout, uint8_t *pkt, size_t len)
@@ -2180,6 +2190,7 @@ static bool fake_snat_rewrite(const char *ifout, uint8_t *pkt, size_t len)
 	struct ip *ip = (struct ip*)pkt;
 
 	if (!proto_check_ipv4(pkt, len)) return false;
+	if (!fake_snat_src_private(&ip->ip_src)) return false;
 	if (!fake_snat_ifaddr_get(ifout, &ifaddr)) return false;
 	if (ip->ip_src.s_addr == ifaddr.s_addr) return false;
 	fake_snat_apply(ip, len, &ifaddr);
@@ -2240,10 +2251,12 @@ nofix:
 
 #ifdef __linux__
 	// transit flow (forwarded from another interface). rewrite the source to
-	// the ifout ipv4 address. skip reverse sends to clients : they use ifin as
-	// their outgoing interface
-	if (params.fake_snat && dst->sa_family==AF_INET && ifin && *ifin && ifout && *ifout &&
-	    strcmp(ifin,ifout) && len <= sizeof(fake_snat_pkt))
+	// the ifout ipv4 address. ifin is unknown (empty) in mangle POSTROUTING on
+	// some kernels (keenetic NDM) - assume transit too : router local traffic
+	// is filtered out by the "source != ifout address" check in the rewrite.
+	// skip reverse sends to clients : they use ifin as their outgoing interface
+	if (params.fake_snat && dst->sa_family==AF_INET && ifout && *ifout &&
+	    (!ifin || !*ifin || strcmp(ifin,ifout)) && len <= sizeof(fake_snat_pkt))
 	{
 		memcpy(fake_snat_pkt, data, len);
 		if ((b_snat = fake_snat_rewrite(ifout, fake_snat_pkt, len)))
