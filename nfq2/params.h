@@ -164,7 +164,10 @@ struct params_s
 	uint16_t port; // divert port
 #endif
 	bool bind_fix4,bind_fix6;
-	bool fake_snat;
+	// fake-snat mode : 0 = off, 1 = on, FAKE_SNAT_AUTO (default) = on only on
+	// keenetic NDM kernels (autodetected), off elsewhere
+#define FAKE_SNAT_AUTO	2
+	int fake_snat;
 	uint32_t desync_fwmark; // unused in BSD
 	
 	struct desync_profile_list_head desync_profiles, desync_templates;

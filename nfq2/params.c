@@ -628,6 +628,7 @@ void init_params(struct params_s *params)
 	memset(params, 0, sizeof(*params));
 
 	params->intercept = true;
+	params->fake_snat = FAKE_SNAT_AUTO;
 #ifdef __linux__
 	params->qnum = 0xFFFFFFFF;
 #elif defined(BSD)

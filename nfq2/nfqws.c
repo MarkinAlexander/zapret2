@@ -1849,7 +1849,7 @@ static void exithelp(void)
 #ifdef __linux__
 		" --bind-fix4\t\t\t\t\t\t; apply outgoing interface selection fix for generated ipv4 packets\n"
 		" --bind-fix6\t\t\t\t\t\t; apply outgoing interface selection fix for generated ipv6 packets\n"
-		" --fake-snat\t\t\t\t\t\t; rewrite source ipv4 of FRAGMENTED UDP generated packets to the ipv4 address of ifout for transit flows. fixes ipfrag udp fakes on routers that do not NAT locally generated fragments (keenetic). whole udp and tcp packets are not touched - they are NATed normally\n"
+		" --fake-snat[=0|1|auto]\t\t\t\t; rewrite source ipv4 of FRAGMENTED UDP generated packets to the ipv4 address of ifout for transit flows. fixes ipfrag udp fakes on routers that do not NAT locally generated fragments (keenetic). whole udp and tcp packets are not touched. default : auto - enabled only on keenetic NDM kernels\n"
 		" --fwmark=<int|0xHEX>\t\t\t\t\t; override fwmark for generated packets. default = 0x%08X (%u)\n"
 #elif defined(SO_USER_COOKIE)
 		" --sockarg=<int|0xHEX>\t\t\t\t\t; override sockarg (SO_USER_COOKIE) for generated packets. default = 0x%08X (%u)\n"
@@ -2142,7 +2142,7 @@ static const struct option long_options[] = {
 		[IDX_QNUM] = {"qnum", required_argument, 0, 0},
 		[IDX_BIND_FIX4] = {"bind-fix4", no_argument, 0, 0},
 		[IDX_BIND_FIX6] = {"bind-fix6", no_argument, 0, 0},
-		[IDX_FAKE_SNAT] = {"fake-snat", no_argument, 0, 0},
+		[IDX_FAKE_SNAT] = {"fake-snat", optional_argument, 0, 0},
 	#elif defined(BSD)
 	[IDX_PORT] = {"port", required_argument, 0, 0},
 #endif
@@ -2463,7 +2463,22 @@ int main(int argc, char **argv)
 			params.bind_fix6 = true;
 			break;
 		case IDX_FAKE_SNAT:
-			params.fake_snat = true;
+			if (optarg)
+			{
+				if (!strcmp(optarg,"1"))
+					params.fake_snat = 1;
+				else if (!strcmp(optarg,"0"))
+					params.fake_snat = 0;
+				else if (!strcmp(optarg,"auto"))
+					params.fake_snat = FAKE_SNAT_AUTO;
+				else
+				{
+					DLOG_ERR("fake-snat : invalid argument '%s' (expected 0, 1 or auto)\n", optarg);
+					exit_clean(1);
+				}
+			}
+			else
+				params.fake_snat = 1;
 			break;
 #elif defined(BSD)
 		case IDX_PORT:

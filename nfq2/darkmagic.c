@@ -6,6 +6,7 @@
 #include <unistd.h>
 #include <arpa/inet.h>
 #include <sys/param.h>
+#include <sys/utsname.h>
 #include <errno.h>
 #include <fcntl.h>
 
@@ -2175,6 +2176,32 @@ static void fake_snat_apply(struct ip *ip, size_t len, const struct in_addr *new
 			break;
 	}
 }
+// resolve fake-snat mode. FAKE_SNAT_AUTO enables it only on keenetic NDM
+// kernels (detected by the "ndm" marker in the kernel release). NDM does not
+// NAT locally generated IP fragments - the exact problem this code fixes.
+// everywhere else the per-packet conditions make it a no-op anyway, but auto
+// keeps the default behavior byte-identical on non-keenetic systems
+static bool fake_snat_enabled(void)
+{
+	static int enabled = -1;
+
+	if (enabled == -1)
+	{
+		switch (params.fake_snat)
+		{
+			case 1: enabled = 1; break;
+			case 0: enabled = 0; break;
+			default:
+			{
+				struct utsname u;
+				enabled = !uname(&u) && strstr(u.release, "ndm");
+			}
+		}
+		DLOG("fake-snat: %s\n", enabled ? "enabled" : "disabled");
+	}
+	return enabled;
+}
+
 // masquerade semantics : rewrite only private (RFC1918) sources.
 // client-bound sends (delayed server-side packets, reverse fakes) keep
 // their public source untouched
@@ -2265,7 +2292,7 @@ nofix:
 	// some kernels (keenetic NDM) - assume transit too : router local traffic
 	// is filtered out by the "source != ifout address" check in the rewrite.
 	// skip reverse sends to clients : they use ifin as their outgoing interface
-	if (params.fake_snat && dst->sa_family==AF_INET && ifout && *ifout &&
+	if (fake_snat_enabled() && dst->sa_family==AF_INET && ifout && *ifout &&
 	    (!ifin || !*ifin || strcmp(ifin,ifout)) && len <= sizeof(fake_snat_pkt))
 	{
 		memcpy(fake_snat_pkt, data, len);
