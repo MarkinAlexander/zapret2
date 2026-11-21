@@ -3022,7 +3022,7 @@ static int luacall_rawsend(lua_State *L)
 		luaL_error(L, "bad ip4/ip6 header");
 	DLOG("rawsend repeats=%d size=%zu ifout=%s fwmark=%08X\n", repeats,len,ifout ? ifout : "",fwmark);
 
-	b = rawsend_rep(repeats, (struct sockaddr*)&sa, fwmark, ifout, data, len);
+	b = rawsend_rep(repeats, (struct sockaddr*)&sa, fwmark, ifout, rawsend_ctx_ifin(), data, len);
 	lua_pushboolean(L, b);
 
 	LUA_STACK_GUARD_RETURN(L,1)
@@ -3055,7 +3055,7 @@ static int luacall_rawsend_dissect(lua_State *L)
 	if (!extract_dst(buf, len, (struct sockaddr*)&sa))
 		luaL_error(L, "bad ip4/ip6 header");
 	DLOG("rawsend_dissect repeats=%d size=%zu badsum=%u ifout=%s fwmark=%08X\n", repeats,len,badsum,ifout ? ifout : "",fwmark);
-	b = rawsend_rep(repeats, (struct sockaddr*)&sa, fwmark, ifout, buf, len);
+	b = rawsend_rep(repeats, (struct sockaddr*)&sa, fwmark, ifout, rawsend_ctx_ifin(), buf, len);
 	lua_pushboolean(L, b);
 
 	LUA_STACK_GUARD_RETURN(L,1)

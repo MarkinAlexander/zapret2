@@ -144,13 +144,20 @@ bool rawsend_preinit(bool bind_fix4, bool bind_fix6);
 #endif
 
 // auto creates internal socket and uses it for subsequent calls
-bool rawsend(const struct sockaddr* dst,uint32_t fwmark,const char *ifout,const void *data,size_t len);
+// ifin : input interface of the processed packet. non-empty means a transit
+// (forwarded) flow - enables fake-snat source rewrite in rawsend. NULL/empty
+// for router-local traffic and client-bound sends
+bool rawsend(const struct sockaddr* dst,uint32_t fwmark,const char *ifout,const char *ifin,const void *data,size_t len);
 bool rawsend_rp(const struct rawpacket *rp);
 // return trues if all packets were send successfully
 bool rawsend_queue(struct rawpacket_queue *q);
 // cleans up socket autocreated by rawsend
 void rawsend_cleanup(void);
-bool rawsend_rep(int repeats, const struct sockaddr* dst, uint32_t fwmark, const char *ifout, const void *data, size_t len);
+bool rawsend_rep(int repeats, const struct sockaddr* dst, uint32_t fwmark, const char *ifout, const char *ifin, const void *data, size_t len);
+// set ifin of the packet being processed. used by lua rawsend/rawsend_dissect
+// that have no direct access to it. clear with NULL after processing
+void rawsend_set_ctx_ifin(const char *ifin);
+const char *rawsend_ctx_ifin(void);
 
 #ifdef BSD
 int socket_divert(sa_family_t family);

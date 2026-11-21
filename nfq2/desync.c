@@ -481,7 +481,7 @@ static bool auto_hostlist_retrans
 				tcp_fix_checksum(tcp, sizeof(struct tcphdr), ip, ip6);
 
 				DLOG("sending RST to retransmitter. ifname=%s\n", ifclient ? ifclient : "");
-				rawsend(client,0,ifclient,pkt,pktlen);
+				rawsend(client,0,ifclient,NULL,pkt,pktlen); // client-bound, no fake-snat
 			}
 			return true;
 		}
@@ -2409,6 +2409,9 @@ static uint8_t dpi_desync_packet_play(
 
 	// NOTE ! OS can pass wrong checksum to queue. cannot rely on it !
 
+	// ifin context for lua rawsend/rawsend_dissect fake-snat
+	rawsend_set_ctx_ifin(ifin);
+
 	proto_dissect_l3l4(data_pkt, len_pkt, &dis, false);
 	if (!!dis.ip != !!dis.ip6)
 	{
@@ -2437,6 +2440,7 @@ static uint8_t dpi_desync_packet_play(
 	}
 	else
 		DLOG("invalid packet - neither ipv4 or ipv6\n");
+	rawsend_set_ctx_ifin(NULL);
 	return verdict;
 }
 uint8_t dpi_desync_packet(uint32_t fwmark, const char *ifin, const char *ifout, const uint8_t *data_pkt, size_t len_pkt, uint8_t *mod_pkt, size_t *len_mod_pkt)
@@ -2489,7 +2493,7 @@ static bool replay_queue(struct rawpacket_queue *q)
 			{
 			case VERDICT_MODIFY:
 				DLOG("SENDING delayed packet #%u modified (ACK-only placeholder was sent in-flight)\n", i+1);
-				b &= rawsend((struct sockaddr*)&rp->dst,rp->fwmark,rp->ifout,mod,modlen);
+				b &= rawsend((struct sockaddr*)&rp->dst,rp->fwmark,rp->ifout,rp->ifin,mod,modlen);
 				break;
 			case VERDICT_PASS:
 				DLOG("SENDING delayed packet #%u unmodified (ACK-only placeholder was sent in-flight)\n", i+1);
@@ -2506,7 +2510,7 @@ static bool replay_queue(struct rawpacket_queue *q)
 			{
 			case VERDICT_MODIFY:
 				DLOG("SENDING delayed packet #%u modified\n", i+1);
-				b &= rawsend((struct sockaddr*)&rp->dst,rp->fwmark,rp->ifout,mod,modlen);
+				b &= rawsend((struct sockaddr*)&rp->dst,rp->fwmark,rp->ifout,rp->ifin,mod,modlen);
 				break;
 			case VERDICT_PASS:
 				DLOG("SENDING delayed packet #%u unmodified\n", i+1);

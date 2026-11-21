@@ -20,6 +20,14 @@
 #include "nfqws.h"
 #include "applist.h"
 
+#ifndef __CYGWIN__
+#ifdef __ANDROID__
+#include "andr/ifaddrs.h"
+#else
+#include <ifaddrs.h>
+#endif
+#endif
+
 #ifdef __CYGWIN__
 #include "timer.h"
 
@@ -719,6 +727,19 @@ bool get_source_ip6(const struct in6_addr *target, struct in6_addr *source)
 
 	close(sock);
 	return false;
+}
+
+// ifin of the packet being processed. lua rawsend/rawsend_dissect callbacks
+// have no direct access to it - they take the transit marker from this context.
+// packet processing is single-threaded
+static const char *g_rawsend_ctx_ifin;
+void rawsend_set_ctx_ifin(const char *ifin)
+{
+	g_rawsend_ctx_ifin = (ifin && *ifin) ? ifin : NULL;
+}
+const char *rawsend_ctx_ifin(void)
+{
+	return g_rawsend_ctx_ifin;
 }
 
 
@@ -1759,7 +1780,7 @@ bool windivert_send(const uint8_t *packet, size_t len, const WINDIVERT_ADDRESS *
 	return windivert_send_filter(w_filter,packet,len,wa);
 }
 
-bool rawsend(const struct sockaddr* dst,uint32_t fwmark,const char *ifout,const void *data,size_t len)
+bool rawsend(const struct sockaddr* dst,uint32_t fwmark,const char *ifout,const char *ifin,const void *data,size_t len)
 {
 	WINDIVERT_ADDRESS wa;
 
@@ -2000,11 +2021,181 @@ bool rawsend_preinit(bool bind_fix4, bool bind_fix6)
 	// allow ipv6 disabled systems
 	return rawsend_socket(AF_INET)!=-1 && (rawsend_socket(AF_INET6)!=-1 || errno==EAFNOSUPPORT);
 }
-bool rawsend(const struct sockaddr* dst,uint32_t fwmark,const char *ifout,const void *data,size_t len)
+
+#ifdef __linux__
+
+// --fake-snat : rewrite source ipv4 of raw-sent packets (fakes, resent modified
+// packets) to the ipv4 address of the outgoing interface. some routers (keenetic
+// NDM) do not NAT locally generated IP fragments - conntrack does not see them,
+// nat rules are skipped and fakes leave WAN with a LAN source, which is dropped
+// by the ISP (BCP38). on openwrt/vanilla linux the mangle POSTROUTING queue
+// sees post-NAT packets, the source already equals the ifout address and this
+// code is a no-op.
+
+#define FAKE_SNAT_IFADDR_TTL	30	// seconds
+#define FAKE_SNAT_IFADDR_SLOTS	8	// multi-WAN friendly
+
+struct fake_snat_ifaddr_entry
+{
+	char ifname[IFNAMSIZ];
+	struct in_addr addr;
+	bool present;		// false = interface has no ipv4 address
+	time_t resolved;
+};
+static struct fake_snat_ifaddr_entry fake_snat_ifaddr[FAKE_SNAT_IFADDR_SLOTS];
+
+// packet processing is single-threaded - no locking required
+static uint8_t fake_snat_pkt[RECONSTRUCT_MAX_SIZE] __attribute__((aligned(16)));
+
+static void fake_snat_ifaddr_invalidate(const char *ifout)
+{
+	for (int i = 0; i < FAKE_SNAT_IFADDR_SLOTS; i++)
+		if (!strcmp(fake_snat_ifaddr[i].ifname, ifout))
+			fake_snat_ifaddr[i].ifname[0] = '\0';
+}
+static bool fake_snat_ifaddr_get(const char *ifout, struct in_addr *addr)
+{
+	time_t now = time(NULL);
+	struct fake_snat_ifaddr_entry *e = NULL, *slot = NULL;
+	struct ifaddrs *ifa, *a;
+
+	if (!ifout || !*ifout) return false;
+
+	for (int i = 0; i < FAKE_SNAT_IFADDR_SLOTS; i++)
+	{
+		if (!fake_snat_ifaddr[i].ifname[0])
+		{
+			if (!slot) slot = &fake_snat_ifaddr[i];
+		}
+		else if (!strcmp(fake_snat_ifaddr[i].ifname, ifout))
+		{
+			e = &fake_snat_ifaddr[i];
+			break;
+		}
+	}
+	if (e && now - e->resolved < FAKE_SNAT_IFADDR_TTL)
+	{
+		// negative caching too - do not call getifaddrs for every packet
+		// on an interface without an ipv4 address
+		if (e->present) *addr = e->addr;
+		return e->present;
+	}
+	if (!e)
+	{
+		if (!slot) slot = &fake_snat_ifaddr[0];	// all slots used, recycle
+		e = slot;
+		snprintf(e->ifname, sizeof(e->ifname), "%s", ifout);
+	}
+	e->present = false;
+	e->resolved = now;
+
+	if (!(getifaddrs(&ifa)))
+	{
+		for (a = ifa; a; a = a->ifa_next)
+		{
+			if (a->ifa_addr && a->ifa_addr->sa_family==AF_INET && a->ifa_name && !strcmp(a->ifa_name, ifout))
+			{
+				e->addr = ((struct sockaddr_in*)a->ifa_addr)->sin_addr;
+				e->present = true;
+				break;
+			}
+		}
+		freeifaddrs(ifa);
+	}
+	else
+		DLOG_PERROR("fake-snat: getifaddrs");
+
+	if (e->present)
+	{
+		*addr = e->addr;
+		DLOG("fake-snat: %s ipv4 address %s\n", ifout, inet_ntoa(e->addr));
+	}
+	return e->present;
+}
+
+// ones-complement incremental checksum update (RFC 1624) for a changed ipv4
+// source. unlike a full recompute it preserves intentionally corrupted
+// checksums (badsum) and checksums of datagrams split by ipfrag (frag1 carries
+// an L4 header with the checksum computed over the whole datagram)
+static uint16_t fake_snat_csum_update(uint16_t sum, uint16_t o0, uint16_t o1, uint16_t n0, uint16_t n1)
+{
+	uint32_t acc = sum + (uint16_t)~o0 + (uint16_t)~o1 + n0 + n1;
+	while (acc >> 16)
+		acc = (acc & 0xFFFF) + (acc >> 16);
+	return (uint16_t)acc;
+}
+static void fake_snat_apply(struct ip *ip, size_t len, const struct in_addr *new_src)
+{
+	uint16_t w_old[2], w_new[2];
+	uint16_t o0,o1,n0,n1,sum;
+	size_t ihl;
+	char s_old[16], s_new[16];
+
+	memcpy(w_old, &ip->ip_src, 4);
+	memcpy(w_new, &new_src->s_addr, 4);
+	o0 = ntohs(w_old[0]); o1 = ntohs(w_old[1]);
+	n0 = ntohs(w_new[0]); n1 = ntohs(w_new[1]);
+
+	inet_ntop(AF_INET, &ip->ip_src, s_old, sizeof(s_old));
+	inet_ntop(AF_INET, new_src, s_new, sizeof(s_new));
+	DLOG("fake-snat: rewriting source %s -> %s\n", s_old, s_new);
+
+	// ip header checksum
+	ip->ip_sum = htons(fake_snat_csum_update(ntohs(ip->ip_sum), o0,o1,n0,n1));
+	ip->ip_src = *new_src;
+
+	// L4 checksums depend on the source through the pseudo header. only the
+	// first fragment (offset 0) carries the L4 header. icmp4 does not include
+	// the pseudo header - nothing to update
+	if (ntohs(ip->ip_off) & IP_OFFMASK) return;
+	ihl = ip->ip_hl << 2;
+	switch (ip->ip_p)
+	{
+		case IPPROTO_TCP:
+			if (len >= ihl + sizeof(struct tcphdr))
+			{
+				struct tcphdr *tcp = (struct tcphdr*)((uint8_t*)ip + ihl);
+				tcp->th_sum = htons(fake_snat_csum_update(ntohs(tcp->th_sum), o0,o1,n0,n1));
+			}
+			break;
+		case IPPROTO_UDP:
+			if (len >= ihl + sizeof(struct udphdr))
+			{
+				struct udphdr *udp = (struct udphdr*)((uint8_t*)ip + ihl);
+				if (udp->uh_sum)	// zero = no checksum, legal in ipv4
+				{
+					sum = fake_snat_csum_update(ntohs(udp->uh_sum), o0,o1,n0,n1);
+					// zero result must be encoded as 0xFFFF in udp
+					udp->uh_sum = htons(sum ? sum : 0xFFFF);
+				}
+			}
+			break;
+	}
+}
+// returns true when the packet was rewritten. does nothing if the packet is
+// not valid ipv4, ifout has no ipv4 address or the source already equals it
+static bool fake_snat_rewrite(const char *ifout, uint8_t *pkt, size_t len)
+{
+	struct in_addr ifaddr;
+	struct ip *ip = (struct ip*)pkt;
+
+	if (!proto_check_ipv4(pkt, len)) return false;
+	if (!fake_snat_ifaddr_get(ifout, &ifaddr)) return false;
+	if (ip->ip_src.s_addr == ifaddr.s_addr) return false;
+	fake_snat_apply(ip, len, &ifaddr);
+	return true;
+}
+#endif // __linux__
+
+bool rawsend(const struct sockaddr* dst,uint32_t fwmark,const char *ifout,const char *ifin,const void *data,size_t len)
 {
 	ssize_t bytes;
 	int sock=rawsend_socket(dst->sa_family);
 	if (sock==-1) return false;
+#ifdef __linux__
+	bool b_snat = false;
+	const void *data_orig = data;
+#endif
 #if defined(BSD) || defined(__linux__)
 	if (!set_socket_fwmark(sock,fwmark)) return false;
 #endif
@@ -2047,8 +2238,33 @@ bool rawsend(const struct sockaddr* dst,uint32_t fwmark,const char *ifout,const 
 nofix:
 #endif
 
+#ifdef __linux__
+	// transit flow (forwarded from another interface). rewrite the source to
+	// the ifout ipv4 address. skip reverse sends to clients : they use ifin as
+	// their outgoing interface
+	if (params.fake_snat && dst->sa_family==AF_INET && ifin && *ifin && ifout && *ifout &&
+	    strcmp(ifin,ifout) && len <= sizeof(fake_snat_pkt))
+	{
+		memcpy(fake_snat_pkt, data, len);
+		if ((b_snat = fake_snat_rewrite(ifout, fake_snat_pkt, len)))
+			data = fake_snat_pkt;
+	}
+#endif
+
 	// normal raw socket sendto
 	while ((bytes = sendto(sock, data, len, 0, (struct sockaddr*)&dst2, salen))<0 && errno==EINTR);
+#ifdef __linux__
+	if (bytes<0 && b_snat)
+	{
+		// ifout address could have changed (WAN reconnect). invalidate the
+		// cache, rewrite from the original data and retry once
+		fake_snat_ifaddr_invalidate(ifout);
+		memcpy(fake_snat_pkt, data_orig, len);
+		fake_snat_rewrite(ifout, fake_snat_pkt, len); // no-op if rewrite is not needed anymore
+		data = fake_snat_pkt;
+		while ((bytes = sendto(sock, data, len, 0, (struct sockaddr*)&dst2, salen))<0 && errno==EINTR);
+	}
+#endif
 	if (bytes<0)
 	{
 		char s[64];
@@ -2063,17 +2279,17 @@ nofix:
 #endif // not CYGWIN
 
 
-bool rawsend_rep(int repeats, const struct sockaddr* dst, uint32_t fwmark, const char *ifout, const void *data, size_t len)
+bool rawsend_rep(int repeats, const struct sockaddr* dst, uint32_t fwmark, const char *ifout, const char *ifin, const void *data, size_t len)
 {
 	for (int i = 0; i < repeats; i++)
-		if (!rawsend(dst, fwmark, ifout, data, len))
+		if (!rawsend(dst, fwmark, ifout, ifin, data, len))
 			return false;
 	return true;
 }
 
 bool rawsend_rp(const struct rawpacket *rp)
 {
-	return rawsend((struct sockaddr*)&rp->dst,rp->fwmark,rp->ifout,rp->packet,rp->len);
+	return rawsend((struct sockaddr*)&rp->dst,rp->fwmark,rp->ifout,rp->ifin,rp->packet,rp->len);
 }
 bool rawsend_queue(struct rawpacket_queue *q)
 {

@@ -1849,6 +1849,7 @@ static void exithelp(void)
 #ifdef __linux__
 		" --bind-fix4\t\t\t\t\t\t; apply outgoing interface selection fix for generated ipv4 packets\n"
 		" --bind-fix6\t\t\t\t\t\t; apply outgoing interface selection fix for generated ipv6 packets\n"
+		" --fake-snat\t\t\t\t\t\t; rewrite source ipv4 of generated packets to the ipv4 address of ifout for transit flows. fixes fragmented fakes on routers that do not NAT locally generated fragments (keenetic). no-op when source already equals ifout address\n"
 		" --fwmark=<int|0xHEX>\t\t\t\t\t; override fwmark for generated packets. default = 0x%08X (%u)\n"
 #elif defined(SO_USER_COOKIE)
 		" --sockarg=<int|0xHEX>\t\t\t\t\t; override sockarg (SO_USER_COOKIE) for generated packets. default = 0x%08X (%u)\n"
@@ -2016,11 +2017,12 @@ enum opt_indices {
 	IDX_VERSION,
 	IDX_COMMENT,
 #ifdef __linux__
-	IDX_QNUM,
-	IDX_BIND_FIX4,
-	IDX_BIND_FIX6,
+		IDX_QNUM,
+		IDX_BIND_FIX4,
+		IDX_BIND_FIX6,
+		IDX_FAKE_SNAT,
 #elif defined(BSD)
-	IDX_PORT,
+		IDX_PORT,
 #endif
 	IDX_DAEMON,
 	IDX_CHDIR,
@@ -2136,11 +2138,12 @@ static const struct option long_options[] = {
 	[IDX_FUZZ] = {"fuzz", required_argument, 0, 0},
 	[IDX_VERSION] = {"version", no_argument, 0, 0},
 	[IDX_COMMENT] = {"comment", optional_argument, 0, 0},
-#ifdef __linux__
-	[IDX_QNUM] = {"qnum", required_argument, 0, 0},
-	[IDX_BIND_FIX4] = {"bind-fix4", no_argument, 0, 0},
-	[IDX_BIND_FIX6] = {"bind-fix6", no_argument, 0, 0},
-#elif defined(BSD)
+	#ifdef __linux__
+		[IDX_QNUM] = {"qnum", required_argument, 0, 0},
+		[IDX_BIND_FIX4] = {"bind-fix4", no_argument, 0, 0},
+		[IDX_BIND_FIX6] = {"bind-fix6", no_argument, 0, 0},
+		[IDX_FAKE_SNAT] = {"fake-snat", no_argument, 0, 0},
+	#elif defined(BSD)
 	[IDX_PORT] = {"port", required_argument, 0, 0},
 #endif
 	[IDX_DAEMON] = {"daemon", no_argument, 0, 0},
@@ -2458,6 +2461,9 @@ int main(int argc, char **argv)
 			break;
 		case IDX_BIND_FIX6:
 			params.bind_fix6 = true;
+			break;
+		case IDX_FAKE_SNAT:
+			params.fake_snat = true;
 			break;
 #elif defined(BSD)
 		case IDX_PORT:
