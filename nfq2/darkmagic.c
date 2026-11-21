@@ -2024,13 +2024,16 @@ bool rawsend_preinit(bool bind_fix4, bool bind_fix6)
 
 #ifdef __linux__
 
-// --fake-snat : rewrite source ipv4 of raw-sent packets (fakes, resent modified
-// packets) to the ipv4 address of the outgoing interface. some routers (keenetic
-// NDM) do not NAT locally generated IP fragments - conntrack does not see them,
-// nat rules are skipped and fakes leave WAN with a LAN source, which is dropped
-// by the ISP (BCP38). on openwrt/vanilla linux the mangle POSTROUTING queue
-// sees post-NAT packets, the source already equals the ifout address and this
-// code is a no-op.
+// --fake-snat : rewrite source ipv4 of raw-sent FRAGMENTED UDP packets (ipfrag
+// fakes, fragmented dns clones) to the ipv4 address of the outgoing interface.
+// some routers (keenetic NDM) do not NAT locally generated IP fragments -
+// conntrack does not create entries for them, nat rules are skipped and
+// fragmented fakes leave WAN with a LAN source, which is dropped by the ISP
+// (BCP38). whole udp packets are covered by the nat masquerade rules and tcp
+// packets go through the flow conntrack translation - those must NOT be
+// rewritten here, otherwise the server sees an inconsistent tuple and kills
+// real connections. on openwrt/vanilla linux the mangle POSTROUTING queue sees
+// post-NAT packets and this code is a no-op anyway.
 
 #define FAKE_SNAT_IFADDR_TTL	30	// seconds
 #define FAKE_SNAT_IFADDR_SLOTS	8	// multi-WAN friendly
@@ -2183,13 +2186,20 @@ static bool fake_snat_src_private(const struct in_addr *a)
 		((h >> 16) == 0xC0A8);			// 192.168.0.0/16
 }
 // returns true when the packet was rewritten. does nothing if the packet is
-// not valid ipv4, ifout has no ipv4 address or the source already equals it
+// not valid ipv4, ifout has no ipv4 address or the source already equals it.
+// only FRAGMENTED UDP is rewritten : these packets never get NAT on keenetic
+// (conntrack does not create entries for them). whole udp fakes are masqueraded
+// by the nat rules and tcp fakes are translated through the flow conntrack -
+// rewriting those would change the source port consistency and kill real
+// connections with server RSTs
 static bool fake_snat_rewrite(const char *ifout, uint8_t *pkt, size_t len)
 {
 	struct in_addr ifaddr;
 	struct ip *ip = (struct ip*)pkt;
 
 	if (!proto_check_ipv4(pkt, len)) return false;
+	if (ip->ip_p != IPPROTO_UDP) return false;
+	if (!(ntohs(ip->ip_off) & (IP_OFFMASK|IP_MF))) return false;	// not a fragment
 	if (!fake_snat_src_private(&ip->ip_src)) return false;
 	if (!fake_snat_ifaddr_get(ifout, &ifaddr)) return false;
 	if (ip->ip_src.s_addr == ifaddr.s_addr) return false;
