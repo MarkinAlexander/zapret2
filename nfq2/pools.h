@@ -1,3 +1,18 @@
+/*
+ * zapret2 fork patches : hw fastpath TLS reasm fix, dry-run optimization,
+ * fake-snat (keenetic NDM NAT fix)
+ * Copyright (c) 2026 Alexander Markin <sashamarkin@yandex.ru>
+ * Developed for the zator project : https://github.com/AloofLibra/zator
+ *
+ * The fork modifications in this file are free software : you can redistribute
+ * them and/or modify them under the terms of the GNU General Public License as
+ * published by the Free Software Foundation, either version 3 of the License,
+ * or (at your option) any later version (SPDX : GPL-3.0-or-later).
+ *
+ * The underlying zapret2 code in this file is MIT licensed :
+ * Copyright (c) 2016-2026 bol-van, see docs/LICENSE.txt
+ */
+
 #pragma once
 
 #include <stdbool.h>
