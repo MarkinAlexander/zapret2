@@ -389,3 +389,9 @@ v0.9.4.3
 * builder_linux: DYNAMIC=1 - build with dynamic musl
 * builder_linux: LUAEXPORT=1 - export lua functions in DYNAMIC mode
 * builder_linux: org.conman.dns lua module build example
+
+1.0.9-reasm
+
+* nfqws2: fix TLS reasm desync on hardware fastpath routers
+* nfqws2: autodetect hw fastpath for TLS reasm
+* nfqws2: do not load hostlists/ipsets contents in --dry-run
