@@ -17,9 +17,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Версия релиза (тег + ZAPRET_GH_VER), например v1.0.9-reasm-fix'
+        description: 'Версия релиза (тег + ZAPRET_GH_VER), например v1.0.9-reasm-fix-snat2'
         required: false
-        default: 'v1.0.9-reasm-fix'
+        default: 'v1.0.9-reasm-fix-snat2'
       make_release:
         description: 'Опубликовать релиз'
         type: boolean
@@ -503,9 +503,19 @@ jobs:
           body: |
             ### zapret2 ${{ inputs.version }} (форк)
 
-            Официальный код zapret2 + патч десинка TLS reasm для платформ с
-            аппаратным fastpath (Mediatek MT7621 / FASTNAT, Keenetic KN-1011)
-            с автодетектом. Состав бандлов идентичен официальным релизам.
+            Официальный код zapret2 + патчи форка:
+
+            * десинк TLS reasm для платформ с аппаратным fastpath
+              (Mediatek MT7621 / FASTNAT, Keenetic KN-1011) с автодетектом;
+            * `--fake-snat` — эмуляция NAT для сгенерированных пакетов на
+              keenetic NDM (целые UDP, фрагменты UDP/TCP). Включается
+              автоматически на ядрах NDM. С ним скрипт `10-keenetic-udp-fix`
+              больше не нужен и должен быть удалён из `custom.d` — вместе
+              они обрабатывают одни и те же пакеты дважды.
+
+            Состав бандлов идентичен официальным релизам.
+            Патчи форка: © 2026 Alexander Markin, GPL-3.0-or-later
+            (docs/FORK.md). Базовый zapret2 — MIT (© bol-van).
           files: |
             zapret2*.tar.gz
             zapret2*.zip

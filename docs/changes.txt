@@ -395,3 +395,7 @@ v0.9.4.3
 * nfqws2: fix TLS reasm desync on hardware fastpath routers
 * nfqws2: autodetect hw fastpath for TLS reasm
 * nfqws2: do not load hostlists/ipsets contents in --dry-run
+
+1.0.9-snat2
+
+* nfqws2: fake-snat (rebased onto 1.0.9) - whole udp packets, udp and tcp fragments are source-rewritten to the ifout ipv4 address : full emulation of the NAT missing on keenetic NDM for locally generated packets. replaces the 10-keenetic-udp-fix masquerade rule - its example is removed from init.d/custom.d.examples.linux, remove your own copy from custom.d when deploying. whole tcp packets are never rewritten. auto-enabled on keenetic NDM kernels, --fake-snat[=0|1|auto] overrides
