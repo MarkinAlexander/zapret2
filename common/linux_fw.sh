@@ -1,3 +1,15 @@
+# zapret2 fork patches : keenetic-udp-fix-remove launch (GPL-3.0-or-later)
+# Copyright (c) 2026 Alexander Markin <sashamarkin@yandex.ru>
+# Developed for the zator project : https://github.com/AloofLibra/zator
+#
+# The fork modifications in this file are free software : you can redistribute
+# them and/or modify them under the terms of the GNU General Public License as
+# published by the Free Software Foundation, either version 3 of the License,
+# or (at your option) any later version (SPDX : GPL-3.0-or-later).
+#
+# The underlying zapret2 code in this file is MIT licensed :
+# Copyright (c) 2016-2026 bol-van, see docs/LICENSE.txt
+
 set_conntrack_liberal_mode()
 {
 	[ -n "$SKIP_CONNTRACK_LIBERAL_MODE" ] || sysctl -w net.netfilter.nf_conntrack_tcp_be_liberal=$1
@@ -33,6 +45,13 @@ zapret_do_firewall()
 zapret_apply_firewall()
 {
 	zapret_do_firewall 1 "$@"
+
+	# fork : builds with --fake-snat do not need 10-keenetic-udp-fix. its rule
+	# appears here again if the file is still in custom.d, so clean up after apply
+	[ "$FWTYPE" = iptables ] && [ -n "$ZAPRET_BASE" ] && [ -f "$ZAPRET_BASE/common/keenetic-udp-fix-remove.sh" ] && \
+		ZAPRET_BASE="$ZAPRET_BASE" DESYNC_MARK="$DESYNC_MARK" sh "$ZAPRET_BASE/common/keenetic-udp-fix-remove.sh"
+
+	return 0
 }
 zapret_unapply_firewall()
 {

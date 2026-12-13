@@ -2,6 +2,18 @@
 
 # automated script for easy installing zapret
 
+# zapret2 fork patches : keenetic-udp-fix-remove launch (GPL-3.0-or-later)
+# Copyright (c) 2026 Alexander Markin <sashamarkin@yandex.ru>
+# Developed for the zator project : https://github.com/AloofLibra/zator
+#
+# The fork modifications in this file are free software : you can redistribute
+# them and/or modify them under the terms of the GNU General Public License as
+# published by the Free Software Foundation, either version 3 of the License,
+# or (at your option) any later version (SPDX : GPL-3.0-or-later).
+#
+# The underlying zapret2 code in this file is MIT licensed :
+# Copyright (c) 2016-2026 bol-van, see docs/LICENSE.txt
+
 EXEDIR="$(dirname "$0")"
 EXEDIR="$(cd "$EXEDIR"; pwd)"
 ZAPRET_BASE=${ZAPRET_BASE:-"$EXEDIR"}
@@ -526,6 +538,10 @@ check_location()
 		fi
 	fi
 	echo running from $EXEDIR
+	# fork : drop the leftover of 10-keenetic-udp-fix if nfqws2 knows --fake-snat
+	if [ -f "$ZAPRET_TARGET/common/keenetic-udp-fix-remove.sh" ]; then
+		ZAPRET_BASE="$ZAPRET_TARGET" DESYNC_MARK="$DESYNC_MARK" sh "$ZAPRET_TARGET/common/keenetic-udp-fix-remove.sh"
+	fi
 }
 
 

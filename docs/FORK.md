@@ -38,12 +38,33 @@ notice for the underlying zapret2 code.
 
 The custom script `init.d/custom.d.examples.linux/10-keenetic-udp-fix`
 (masquerade by desync mark) is not shipped anymore : its job is done by
-fake-snat. Both must not run together - nfqws2 and the kernel MASQUERADE rule
-would process the same generated packets twice. When upgrading a keenetic
-installation that already has a copy of the script in
-`init.d/sysv/custom.d/` or `init.d/openwrt/custom.d/`, remove or rename it
-(`*.off`) and restart zapret2. Fork builds without fake-snat still need the
-script.
+fake-snat. The two must not be processed together - nfqws2 and the kernel
+MASQUERADE rule handle the same generated packets.
+
+`common/keenetic-udp-fix-remove.sh` cleans up what is left of the script on an
+existing installation : the file in the active `init.d/sysv/custom.d` or
+`init.d/openwrt/custom.d` and its `-o <wan> -p udp -m mark --mark
+$DESYNC_MARK/$DESYNC_MARK -j MASQUERADE` rules in nat POSTROUTING. The rules
+need an explicit cleanup : the init script deletes the rules of a custom
+script only through the script itself, and the file is usually already gone
+together with the old tree.
+
+zapret2 runs the script itself :
+
+* `common/linux_fw.sh` - after every firewall apply with iptables, so a file
+  put back into `custom.d` by an installer (zator's `z2r.sh` downloads it from
+  upstream until its own code is updated) stops acting at once;
+* `install_easy.sh` - during installation, before the service is started.
+
+The script does nothing unless all of these hold : keenetic ndm firmware, the
+installed nfqws2 knows `--fake-snat`, the option is not disabled in config
+(`--fake-snat=0` means the udp fix is needed again), and the file or its rule
+is still there. On other systems it exits silently. It is safe to run by hand :
+`sh common/keenetic-udp-fix-remove.sh`.
+
+A file in `custom.d` cannot be disabled by renaming : the init script sources
+every file of the directory regardless of its suffix. Fork builds without
+fake-snat still need the udp fix and keep the example.
 
 ## Build
 
