@@ -21,53 +21,54 @@ notice for the underlying zapret2 code.
 
 ## Patch history
 
-* **fake-snat — keenetic NDM NAT fix**
-  keenetic NDM does not NAT locally generated packets properly : IP fragments
-  never get NAT (conntrack creates no entries for them), so ipfrag strategies
-  silently died at BCP38-filtering ISPs. nfqws2 rewrites the source IPv4 of
-  raw-sent packets (whole UDP, fragmented UDP, fragmented TCP) to the IPv4
-  address of the outgoing interface. Whole TCP packets are never rewritten.
-  Incremental (RFC 1624) checksum updates preserve badsum and ipfrag
-  semantics. Enabled automatically on keenetic NDM kernels,
-  `--fake-snat[=0|1|auto]` overrides.
+* **fake-snat — keenetic NDM NAT fix (IP fragments)**
+  keenetic NDM does not NAT locally generated IP fragments : conntrack creates
+  no entries for them, so ipfrag strategies silently died at BCP38-filtering
+  ISPs, and no masquerade rule can save them (no conntrack - no NAT). nfqws2
+  rewrites the source IPv4 of raw-sent **fragments** (fragmented UDP and TCP)
+  to the IPv4 address of the outgoing interface. Incremental (RFC 1624)
+  checksum updates preserve badsum and ipfrag semantics. Enabled
+  automatically on keenetic NDM kernels, `--fake-snat[=0|1|auto]` overrides.
 * **hardware fastpath TLS reasm fix** — `nfq2: fix TLS reasm desync on
   hardware fastpath routers`, `nfq2: autodetect hw fastpath for TLS reasm`
 * **nfqws2: do not load hostlists/ipsets contents in --dry-run**
 
-## keenetic : remove `10-keenetic-udp-fix`
+## keenetic : udp masquerade rule is managed by zapret2
 
-The custom script `init.d/custom.d.examples.linux/10-keenetic-udp-fix`
-(masquerade by desync mark) is not shipped anymore : its job is done by
-fake-snat. The two must not be processed together - nfqws2 and the kernel
-MASQUERADE rule handle the same generated packets.
+Whole (unfragmented) UDP fakes need the masquerade by desync mark - only the
+kernel NAT translates them correctly (ip, source port and UDP checksum in
+one step). zapret2 owns this rule itself : `keenetic_udp_masq()` in
+`common/linux_fw.sh` adds `-t nat POSTROUTING -o <wan> -p udp -m mark --mark
+$DESYNC_MARK/$DESYNC_MARK -j MASQUERADE` on every firewall apply and removes
+it on unapply (WAN interfaces come from `IFACE_WAN`, or autodetected from
+the default routes). Only active on keenetic ndm firmware.
 
-`common/keenetic-udp-fix-remove.sh` cleans up what is left of the script on an
-existing installation : the file in the active `init.d/sysv/custom.d` or
-`init.d/openwrt/custom.d` and its `-o <wan> -p udp -m mark --mark
-$DESYNC_MARK/$DESYNC_MARK -j MASQUERADE` rules in nat POSTROUTING. The rules
-need an explicit cleanup : the init script deletes the rules of a custom
-script only through the script itself, and the file is usually already gone
-together with the old tree.
+The `10-keenetic-udp-fix` custom.d file is not needed and not shipped :
+installers keep putting it into the active `custom.d` (zator's `z2r.sh`
+downloads it from upstream), and `common/keenetic-udp-fix-remove.sh` -
+run by zapret2 after every firewall apply - drops that copy together with
+its stale rules before `keenetic_udp_masq` brings the rule back. The ndm
+netfilter hook re-applies the firewall on every fw event, so the rule
+survives firmware rebuilds.
 
-zapret2 runs the script itself :
+Why fake-snat must not touch whole packets :
 
-* `common/linux_fw.sh` - after every firewall apply with iptables, so a file
-  put back into `custom.d` by an installer (zator's `z2r.sh` downloads it from
-  upstream until its own code is updated) stops acting at once;
-* `install_easy.sh` - during installation, before the service is started.
+* whole UDP rewritten by fake-snat leaves with a WAN source; NDM then SNATs
+  it again (own conntrack entry, reply-tuple collision with the real flow,
+  source port remap) **without fixing the UDP checksum** - the packet hits
+  the wire with an invalid checksum and servers drop it silently. Verified
+  on the wire on KN-1011 (4.9-ndm-5) and KN-1912 (4.9-ndm-6): nearly every
+  generated whole-UDP packet broken; zero broken through the masquerade
+  rule;
+* whole TCP goes through the flow conntrack; rewriting it also delivers
+  out-of-band whole-packet injections (rst guards) the ISP used to drop.
 
-The script does nothing unless all of these hold : keenetic ndm firmware, the
-installed nfqws2 knows `--fake-snat`, the option is not disabled in config
-(`--fake-snat=0` means the udp fix is needed again), and the file or its rule
-is still there. On other systems it exits silently. It is safe to run by hand :
-`sh common/keenetic-udp-fix-remove.sh`.
-
-A file in `custom.d` cannot be disabled by renaming : the init script sources
-every file of the directory regardless of its suffix. Fork builds without
-fake-snat still need the udp fix and keep the example.
+Fragments never pass conntrack/NAT, so no port remap follows the fake-snat
+rewrite - fragments reach the wire exactly as built.
 
 ## Build
 
 Releases are built by the `build-fork` workflow (version default:
-`v1.0.9-reasm-fix-snat2`). The default version string identifies binaries
-carrying these patches.
+`v1.0.9-reasm-fix-snat3`). The default version string identifies binaries
+carrying these patches. `v1.0.9-reasm-fix-snat2` (superseded) rewrote whole
+UDP packets too and is broken on keenetic NDM - do not use it.
