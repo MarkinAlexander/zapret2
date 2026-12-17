@@ -2040,16 +2040,15 @@ bool rawsend_preinit(bool bind_fix4, bool bind_fix6)
 
 #ifdef __linux__
 
-// --fake-snat : rewrite source ipv4 of raw-sent packets (whole udp, fragmented
-// udp, fragmented tcp) to the ipv4 address of the outgoing interface. some
-// routers (keenetic NDM) do not NAT locally generated packets properly :
-// conntrack does not create entries for IP fragments at all (nat rules are
-// skipped and fragments leave WAN with a LAN source, dropped by the ISP,
-// BCP38), and whole marked packets need an explicit masquerade rule. this code
-// emulates the missing NAT so the wire output matches post-NAT platforms
-// (openwrt/vanilla) where these strategies were designed. whole tcp packets
-// are never rewritten - see fake_snat_rewrite. on openwrt/vanilla linux the
-// mangle POSTROUTING queue sees post-NAT packets and this code is a no-op.
+// --fake-snat : rewrite source ipv4 of raw-sent IP FRAGMENTS (udp, tcp) of
+// generated packets to the ipv4 address of the outgoing interface. keenetic
+// NDM does not NAT locally generated IP fragments at all : conntrack creates
+// no entries for them, nat rules are skipped and fragments leave WAN with a
+// LAN source, dropped by the ISP (BCP38). no masquerade rule can save them -
+// that missing NAT is exactly what this code emulates. on openwrt/vanilla
+// linux the mangle POSTROUTING queue sees post-NAT packets and this code is
+// a no-op. whole (unfragmented) packets are NEVER rewritten - see
+// fake_snat_rewrite.
 
 #define FAKE_SNAT_IFADDR_TTL	30	// seconds
 #define FAKE_SNAT_IFADDR_SLOTS	8	// multi-WAN friendly
@@ -2229,22 +2228,28 @@ static bool fake_snat_src_private(const struct in_addr *a)
 }
 // returns true when the packet was rewritten. does nothing if the packet is
 // not valid ipv4, ifout has no ipv4 address or the source already equals it.
-// whole udp + fragmented udp/tcp are rewritten : this emulates the NAT that
-// keenetic NDM does not apply to locally generated packets, making the wire
-// output equivalent to post-NAT platforms (openwrt). whole TCP packets must
-// NEVER be rewritten : they are translated through the flow conntrack, and
-// rewriting them also delivers out-of-band whole-packet injections (rst guards
-// and similar) that the ISP previously dropped, killing real connections with
-// RSTs. tcp FRAGMENTS are safe : they never pass conntrack/nat and reassemble
-// into a regular fake segment on the server side
+// IP fragments (udp, tcp) are rewritten : they never pass conntrack/nat, no
+// rule can translate them, and no port remap follows our rewrite - the
+// packet reaches the wire exactly as built here.
+// whole (unfragmented) packets must NEVER be rewritten, udp included :
+//   - whole tcp is translated through the flow conntrack, and rewriting it
+//     also delivers out-of-band whole-packet injections (rst guards) the ISP
+//     used to drop, killing real connections with RSTs;
+//   - whole udp fakes are covered by the 10-keenetic-udp-fix masquerade
+//     rule. rewriting them here sends the packet with a WAN source, then NDM
+//     SNATs it AGAIN (own conntrack entry, source port remap) without
+//     fixing the udp checksum - the packet hits the wire with an invalid
+//     checksum and servers drop it silently. verified on the wire : KN-1011
+//     4.9-ndm-5 and KN-1912 4.9-ndm-6, 136/156 and 125/261 generated
+//     packets broken; zero broken with the masquerade rule path
 static bool fake_snat_rewrite(const char *ifout, uint8_t *pkt, size_t len)
 {
 	struct in_addr ifaddr;
 	struct ip *ip = (struct ip*)pkt;
 
 	if (!proto_check_ipv4(pkt, len)) return false;
-	// whole tcp - never (see above)
-	if (ip->ip_p == IPPROTO_TCP && !(ntohs(ip->ip_off) & (IP_OFFMASK|IP_MF))) return false;
+	// whole (unfragmented) packets - never, fragments only (see above)
+	if (!(ntohs(ip->ip_off) & (IP_OFFMASK|IP_MF))) return false;
 	if (!fake_snat_src_private(&ip->ip_src)) return false;
 	if (!fake_snat_ifaddr_get(ifout, &ifaddr)) return false;
 	if (ip->ip_src.s_addr == ifaddr.s_addr) return false;

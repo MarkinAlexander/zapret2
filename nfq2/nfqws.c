@@ -1864,7 +1864,7 @@ static void exithelp(void)
 #ifdef __linux__
 		" --bind-fix4\t\t\t\t\t\t; apply outgoing interface selection fix for generated ipv4 packets\n"
 		" --bind-fix6\t\t\t\t\t\t; apply outgoing interface selection fix for generated ipv6 packets\n"
-		" --fake-snat[=0|1|auto]\t\t\t\t; rewrite source ipv4 of generated packets (whole udp, fragmented udp, fragmented tcp) to the ipv4 address of ifout for transit flows. emulates the NAT missing for locally generated packets on keenetic NDM (ipfrag strategies, dns clones). whole tcp packets are never touched. default : auto - enabled only on keenetic NDM kernels\n"
+		" --fake-snat[=0|1|auto]\t\t\t\t; rewrite source ipv4 of generated IP fragments (udp, tcp) to the ipv4 address of ifout for transit flows. emulates the NAT missing for locally generated fragments on keenetic NDM (ipfrag strategies). whole packets are never touched - they are handled by the kernel NAT/masquerade. default : auto - enabled only on keenetic NDM kernels\n"
 		" --fwmark=<int|0xHEX>\t\t\t\t\t; override fwmark for generated packets. default = 0x%08X (%u)\n"
 #elif defined(SO_USER_COOKIE)
 		" --sockarg=<int|0xHEX>\t\t\t\t\t; override sockarg (SO_USER_COOKIE) for generated packets. default = 0x%08X (%u)\n"
