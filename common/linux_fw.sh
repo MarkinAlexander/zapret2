@@ -1,4 +1,4 @@
-# zapret2 fork patches : keenetic-udp-fix-remove launch (GPL-3.0-or-later)
+# zapret2 fork patches : keenetic udp masquerade rule (GPL-3.0-or-later)
 # Copyright (c) 2026 Alexander Markin <sashamarkin@yandex.ru>
 # Developed for the zator project : https://github.com/AloofLibra/zator
 #
@@ -13,6 +13,32 @@
 set_conntrack_liberal_mode()
 {
 	[ -n "$SKIP_CONNTRACK_LIBERAL_MODE" ] || sysctl -w net.netfilter.nf_conntrack_tcp_be_liberal=$1
+}
+
+# fork : whole udp fakes on keenetic NDM need the masquerade by desync mark.
+# only the kernel NAT translates them correctly - ip, source port and udp
+# checksum in one step. fake-snat in nfqws2 rewrites ip fragments only :
+# fragments never pass conntrack, no rule can translate them, but whole
+# packets rewritten to the WAN address get their source port remapped by NDM
+# SNAT again (own conntrack entry, reply tuple collision with the real flow)
+# without an udp checksum fix - they hit the wire broken and servers drop
+# them silently. verified on the wire : KN-1011 4.9-ndm-5, KN-1912 4.9-ndm-6.
+# zapret2 owns this rule itself, the 10-keenetic-udp-fix custom.d file is not
+# needed - common/keenetic-udp-fix-remove.sh drops the copy installers put
+# there (zator's z2r.sh downloads it) together with its stale rules
+keenetic_udp_masq()
+{
+	# $1 - 1 - add, 0 - del
+	[ -x /bin/ndm ] || return 0
+	local wan wanif rule
+
+	# use IFACE_WAN if defined. if not - search for interfaces with default route
+	wanif=${IFACE_WAN:-$(sed -nre 's/^([^\t]+)\t00000000\t[0-9A-F]{8}\t[0-9A-F]{4}\t[0-9]+\t[0-9]+\t[0-9]+\t00000000.*$/\1/p' /proc/net/route | sort -u | xargs)}
+	for wan in $wanif; do
+		rule="-o $wan -p udp -m mark --mark $DESYNC_MARK/$DESYNC_MARK"
+		ipt_print_op $1 "$rule" "keenetic udp masq"
+		ipt_add_del $1 POSTROUTING -t nat $rule -j MASQUERADE
+	done
 }
 zapret_do_firewall()
 {
@@ -46,14 +72,17 @@ zapret_apply_firewall()
 {
 	zapret_do_firewall 1 "$@"
 
-	# fork : builds with --fake-snat do not need 10-keenetic-udp-fix. its rule
-	# appears here again if the file is still in custom.d, so clean up after apply
+	# fork : builds with --fake-snat do not need the 10-keenetic-udp-fix
+	# custom.d file - drop it with its stale rules, then bring our own rule
 	[ "$FWTYPE" = iptables ] && [ -n "$ZAPRET_BASE" ] && [ -f "$ZAPRET_BASE/common/keenetic-udp-fix-remove.sh" ] && \
 		ZAPRET_BASE="$ZAPRET_BASE" DESYNC_MARK="$DESYNC_MARK" sh "$ZAPRET_BASE/common/keenetic-udp-fix-remove.sh"
+
+	keenetic_udp_masq 1
 
 	return 0
 }
 zapret_unapply_firewall()
 {
 	zapret_do_firewall 0 "$@"
+	keenetic_udp_masq 0
 }
