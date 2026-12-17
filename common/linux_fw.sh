@@ -85,4 +85,6 @@ zapret_unapply_firewall()
 {
 	zapret_do_firewall 0 "$@"
 	keenetic_udp_masq 0
+
+	return 0
 }
