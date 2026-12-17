@@ -35,6 +35,7 @@ keenetic_udp_masq()
 	# use IFACE_WAN if defined. if not - search for interfaces with default route
 	wanif=${IFACE_WAN:-$(sed -nre 's/^([^\t]+)\t00000000\t[0-9A-F]{8}\t[0-9A-F]{4}\t[0-9]+\t[0-9]+\t[0-9]+\t00000000.*$/\1/p' /proc/net/route | sort -u | xargs)}
 	for wan in $wanif; do
+		case "$wan" in br[0-9]*) continue ;; esac	# lan bridge, never wan
 		rule="-o $wan -p udp -m mark --mark $DESYNC_MARK/$DESYNC_MARK"
 		ipt_print_op $1 "$rule" "keenetic udp masq"
 		ipt_add_del $1 POSTROUTING -t nat $rule -j MASQUERADE

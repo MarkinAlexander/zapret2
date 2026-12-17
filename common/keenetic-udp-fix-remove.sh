@@ -37,6 +37,28 @@ NAME=10-keenetic-udp-fix
 # not a keenetic
 [ -x /bin/ndm ] || exit 0
 
+# IFACE_WAN : on keenetic any brX is a lan bridge, never a wan port. wan
+# detectors sometimes list them next to the real ports - the mark masquerade
+# then also hooks the lan side and client-bound generated packets get
+# masqueraded to the bridge address. drop brX tokens wherever they appear
+# (start, middle, end), keep everything else. the line is left untouched
+# when nothing would remain
+if [ -f "$CONFIG" ] && grep -q '^IFACE_WAN=' "$CONFIG" 2>/dev/null; then
+	val="$(sed -n 's/^IFACE_WAN="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p' "$CONFIG" | head -n 1)"
+	cleaned=""
+	keep=0
+	for IF in $val; do
+		case "$IF" in
+			br[0-9]*) ;;
+			*) cleaned="${cleaned:+$cleaned }$IF"; keep=$((keep+1)) ;;
+		esac
+	done
+	if [ "$keep" -gt 0 ] && [ "$cleaned" != "$val" ]; then
+		sed -i "s|^IFACE_WAN=.*|IFACE_WAN=\"$cleaned\"|" "$CONFIG" && \
+			echo "keenetic-udp-fix-remove: IFACE_WAN cleaned: [$val] -> [$cleaned]"
+	fi
+fi
+
 # a build without --fake-snat still needs the udp fix
 NFQWS2="${NFQWS2:-$ZAPRET_BASE/nfq2/nfqws2}"
 [ -x "$NFQWS2" ] && "$NFQWS2" --help 2>&1 | grep -q -- '--fake-snat' || exit 0
