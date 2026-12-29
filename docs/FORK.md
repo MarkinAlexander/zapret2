@@ -32,6 +32,9 @@ notice for the underlying zapret2 code.
 * **hardware fastpath TLS reasm fix** — `nfq2: fix TLS reasm desync on
   hardware fastpath routers`, `nfq2: autodetect hw fastpath for TLS reasm`
 * **nfqws2: do not load hostlists/ipsets contents in --dry-run**
+* **init : iptables wrappers wait for xtables-lock** — `common/ipt.sh` :
+  every `iptables` / `ip6tables` call of the init waits for the lock instead
+  of failing at once (see the section below)
 
 ## keenetic : udp masquerade rule is managed by zapret2
 
@@ -65,6 +68,39 @@ Why fake-snat must not touch whole packets :
 
 Fragments never pass conntrack/NAT, so no port remap follows the fake-snat
 rewrite - fragments reach the wire exactly as built.
+
+## init : iptables wrappers wait for xtables-lock
+
+`common/ipt.sh` wraps every `iptables` / `ip6tables` call of the init
+(`ipt`, `ipta`, `ipt_del`, `ipt6`, `ipt6a`, `ipt6_del`). Upstream calls the
+binary bare : when the lock is held by another tool restoring its own rules
+in the same second (keenetic ndm rebuilds the firewall on every WireGuard or
+policy event, magitrickle / mawg re-add their chains through
+`iptables-restore --noflush`), iptables fails at once and the rule is
+silently lost until the next full apply. On a live keenetic two IPv4 TCP
+rules went missing this way and the daemon kept running "fine" with half of
+the traffic undesynced.
+
+The wait option is detected once per init run, per family :
+
+* `iptables -w 5 -L -n` works -> `-w 5` (iptables 1.8.x) ;
+* else bare `-w` -> `-w` : entware iptables 1.4.21 accepts `-w` only
+  without seconds and then waits forever ;
+* else nothing, as before.
+
+A stuck lock holder is rare; a lost rule costs a support case. The option
+is independent of `FW_EXTRA_PRE` (user extras keep their place right after
+it). Covered by `tests/ipt_lock_smoke.sh` under bash, sh, dash and busybox
+sh with fake iptables of all three generations and a held lock.
+
+## Tests
+
+`tests/*_smoke.sh` run with fake `iptables` / `ip6tables` / `ipset` in
+`PATH` : nothing touches the host, state and call logs live in a temp dir.
+Each smoke repeats its scenarios under bash, `sh`, dash (strict POSIX) and
+busybox sh when present - the init runs under all of them (procd, sysv,
+systemd). Run : `bash tests/<name>_smoke.sh`, success prints `<name> smoke
+ok`.
 
 ## Build
 

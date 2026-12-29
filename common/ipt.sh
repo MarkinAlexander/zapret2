@@ -1,19 +1,61 @@
+# zapret2 fork patches : iptables xtables-lock wait (GPL-3.0-or-later)
+# Copyright (c) 2026 Alexander Markin <sashamarkin@yandex.ru>
+# Developed for the zator project : https://github.com/AloofLibra/zator
+#
+# The fork modifications in this file are free software : you can redistribute
+# them and/or modify them under the terms of the GNU General Public License as
+# published by the Free Software Foundation, either version 3 of the License,
+# or (at your option) any later version (SPDX : GPL-3.0-or-later).
+#
+# The underlying zapret2 code in this file is MIT licensed :
+# Copyright (c) 2016-2026 bol-van, see docs/LICENSE.txt
+
 ipt_connbytes="-m connbytes --connbytes-dir=original --connbytes-mode=packets --connbytes"
 IPSET_EXCLUDE="-m set ! --match-set nozapret"
 IPSET_EXCLUDE6="-m set ! --match-set nozapret6"
 IPSET_PORTS_NAME=zport
 
+# fork : every wrapper waits for xtables-lock. without the wait a busy lock
+# (another tool restoring its own rules in the same second - keenetic ndm
+# rebuilds with wireguard / magitrickle churn) makes iptables fail at once
+# and silently, and the rule is lost until the next apply. detected once per
+# init run, per family : "iptables -w 5 -L -n" works -> -w 5 ; else bare -w
+# -> -w (entware iptables 1.4.21 takes -w only without seconds and then
+# waits forever) ; else nothing. a stuck lock holder is rare, a lost rule
+# costs a support case
+IPT_WAIT=
+IPT6_WAIT=
+ipt_wait_detect()
+{
+	[ -n "$IPT_WAIT_DONE" ] && return
+	IPT_WAIT_DONE=1
+	iptables -w 5 -L -n >/dev/null 2>/dev/null && IPT_WAIT="-w 5" && return
+	iptables -w -L -n >/dev/null 2>/dev/null && IPT_WAIT="-w"
+	return 0
+}
+ipt6_wait_detect()
+{
+	[ -n "$IPT6_WAIT_DONE" ] && return
+	IPT6_WAIT_DONE=1
+	ip6tables -w 5 -L -n >/dev/null 2>/dev/null && IPT6_WAIT="-w 5" && return
+	ip6tables -w -L -n >/dev/null 2>/dev/null && IPT6_WAIT="-w"
+	return 0
+}
+
 ipt()
 {
-	iptables $FW_EXTRA_PRE -C "$@" $FW_EXTRA_POST >/dev/null 2>/dev/null || iptables $FW_EXTRA_PRE -I "$@" $FW_EXTRA_POST
+	ipt_wait_detect
+	iptables $IPT_WAIT $FW_EXTRA_PRE -C "$@" $FW_EXTRA_POST >/dev/null 2>/dev/null || iptables $IPT_WAIT $FW_EXTRA_PRE -I "$@" $FW_EXTRA_POST
 }
 ipta()
 {
-	iptables $FW_EXTRA_PRE -C "$@" $FW_EXTRA_POST >/dev/null 2>/dev/null || iptables $FW_EXTRA_PRE -A "$@" $FW_EXTRA_POST
+	ipt_wait_detect
+	iptables $IPT_WAIT $FW_EXTRA_PRE -C "$@" $FW_EXTRA_POST >/dev/null 2>/dev/null || iptables $IPT_WAIT $FW_EXTRA_PRE -A "$@" $FW_EXTRA_POST
 }
 ipt_del()
 {
-	iptables $FW_EXTRA_PRE -C "$@" $FW_EXTRA_POST >/dev/null 2>/dev/null && iptables $FW_EXTRA_PRE -D "$@" $FW_EXTRA_POST
+	ipt_wait_detect
+	iptables $IPT_WAIT $FW_EXTRA_PRE -C "$@" $FW_EXTRA_POST >/dev/null 2>/dev/null && iptables $IPT_WAIT $FW_EXTRA_PRE -D "$@" $FW_EXTRA_POST
 }
 ipt_add_del()
 {
@@ -25,15 +67,18 @@ ipta_add_del()
 }
 ipt6()
 {
-	ip6tables -C "$@" >/dev/null 2>/dev/null || ip6tables -I "$@"
+	ipt6_wait_detect
+	ip6tables $IPT6_WAIT -C "$@" >/dev/null 2>/dev/null || ip6tables $IPT6_WAIT -I "$@"
 }
 ipt6a()
 {
-	ip6tables -C "$@" >/dev/null 2>/dev/null || ip6tables -A "$@"
+	ipt6_wait_detect
+	ip6tables $IPT6_WAIT -C "$@" >/dev/null 2>/dev/null || ip6tables $IPT6_WAIT -A "$@"
 }
 ipt6_del()
 {
-	ip6tables -C "$@" >/dev/null 2>/dev/null && ip6tables -D "$@"
+	ipt6_wait_detect
+	ip6tables $IPT6_WAIT -C "$@" >/dev/null 2>/dev/null && ip6tables $IPT6_WAIT -D "$@"
 }
 ipt6_add_del()
 {
