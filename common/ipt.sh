@@ -273,10 +273,13 @@ fw_nfqws_pre()
 
 fw_reverse_nfqws_rule4()
 {
+	# fork : skip the sed of the reverse before the family guard does it anyway
+	fw_family_skipped 4 && return 0
 	fw_nfqws_pre4 $1 "$(reverse_nfqws_rule "$2")" $3
 }
 fw_reverse_nfqws_rule6()
 {
+	fw_family_skipped 6 && return 0
 	fw_nfqws_pre6 $1 "$(reverse_nfqws_rule "$2")" $3
 }
 fw_reverse_nfqws_rule()
@@ -300,7 +303,18 @@ ipt_port_ipset()
 	# three calls per set (out, in and keepalive share it), and a short
 	# window with an empty set, during which packets to the port bypassed
 	# NFQUEUE. no set or no "save" - as before
-	local name="$1" ports="$2" saved line port member n m differs oldifs="$IFS"
+	#
+	# ranges : ipset 7.x keeps a bitmap:port range as separate elements
+	# (50000-50099 = 100 add lines, seen on openwrt with ipset 7.21), 6.x
+	# keeps it as one element. a range is first looked up as one line, then
+	# expanded port by port
+	#
+	# a set verified or refilled in this init run is not looked at again :
+	# out, in and keepalive share one set, three calls per set
+	case " ${IPT_PORT_IPSET_DONE:-} " in
+		*" $1=$2 "*) return 0 ;;
+	esac
+	local name="$1" ports="$2" saved line port start end member n m differs oldifs="$IFS"
 	n=0
 	m=0
 	differs=0
@@ -312,27 +326,52 @@ ipt_port_ipset()
 		for line in $saved; do
 			case "$line" in
 				"add $name "*)
-					n=$((n + 1))
+					# count ports, not lines : a range line (6.x) is worth its length
+					port=${line#add "$name" }
+					start=${port%-*}
+					end=${port#*-}
+					case "$start$end" in
+						*[!0-9]*) n=$((n + 1)) ;;
+						*) [ "$start" -le "$end" ] && n=$((n + end - start + 1)) || n=$((n + 1)) ;;
+					esac
 					member="$member|$line|"
 					;;
 			esac
 		done
 		IFS=,
 		for port in $ports; do
-			m=$((m + 1))
+			start=${port%-*}
+			end=${port#*-}
+			# not a port or range, or reversed : cannot compare, refill
+			case "$start$end" in *[!0-9]*) differs=1; continue ;; esac
+			[ "$start" -le "$end" ] || { differs=1; continue; }
+			# one line for the whole range (6.x) or a single port
 			case "$member" in
-				*"|add $name $port|"*) ;;
-				*) differs=1 ;;
+				*"|add $name $port|"*)
+					m=$((m + end - start + 1))
+					continue
+					;;
 			esac
+			port=$start
+			while :; do
+				m=$((m + 1))
+				case "$member" in
+					*"|add $name $port|"*) ;;
+					*) differs=1 ;;
+				esac
+				[ "$port" = "$end" ] && break
+				port=$((port + 1))
+			done
 		done
 		IFS="$oldifs"
 		[ "$n" = "$m" ] || differs=1
-		[ "$differs" = 1 ] || return 0
+		[ "$differs" = 1 ] || { IPT_PORT_IPSET_DONE="$IPT_PORT_IPSET_DONE $name=$ports"; return 0; }
 		ipset -q flush "$name"
 	else
 		ipset -q flush "$name" || ipset create "$name" bitmap:port range 0-65535 || return
 	fi
 	echo "$ports" | tr ',' '\n' | sed -nEe "s/^.+$/add $name &/p" | ipset -! restore
+	IPT_PORT_IPSET_DONE="$IPT_PORT_IPSET_DONE $name=$ports"
 }
 
 ipt_first_packets()
@@ -432,7 +471,13 @@ zapret_do_firewall_ipt()
 	fi
 
 	# always create ipsets. ip_exclude ipset is required
-	[ "$1" = 1 ] && create_ipset no-update
+	# fork : a family limited apply (the keenetic ndm hook repair) relies on
+	# the sets of the last full apply - ipsets survive firewall rebuilds,
+	# and the hook's repair should not pay for the check
+	case "${ZAPRET_FW_FAMILY:-}" in
+		4|6) ;;
+		*) [ "$1" = 1 ] && create_ipset no-update ;;
+	esac
 
 	zapret_do_firewall_rules_ipt "$@"
 

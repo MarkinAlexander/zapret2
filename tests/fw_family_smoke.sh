@@ -83,7 +83,9 @@ family_suite() {
   local s="$*"
   apply 4 "$@"
   any "^iptables: " "4 $s"; none "^ip6tables: " "4 $s"
-  need "^create_ipset no-update$" 1 "4 $s"; need "^udfix$" 0 "4 $s"
+  # семейство-ограниченный apply не платит за create_ipset no-update и читает каждый порт-сет один раз
+  need "^create_ipset no-update$" 0 "4 $s"; need "^udfix$" 0 "4 $s"
+  need "^ipset: save zport_tcp$" 1 "4 $s"; need "^ipset: save zport_udp$" 1 "4 $s"
   any "^iptables: -w 5 -C .*-j NFQUEUE --queue-num 300 " "4 $s"
   any "^iptables: -w 5 -C POSTROUTING -t mangle -m mark --mark 0x40000000/0x40000000 -j CONNMARK" "4 $s"
   any "^iptables: -w 5 -C INPUT -p icmp " "4 $s"
@@ -91,20 +93,21 @@ family_suite() {
 
   apply 6 "$@"
   none "^iptables: " "6 $s"; any "^ip6tables: " "6 $s"
-  need "^create_ipset no-update$" 1 "6 $s"; need "^udfix$" 0 "6 $s"
+  need "^create_ipset no-update$" 0 "6 $s"; need "^udfix$" 0 "6 $s"
   any "^ip6tables: -w 5 -C .*-j NFQUEUE --queue-num 300 " "6 $s"
   any "^ip6tables: -w 5 -C INPUT -p icmpv6 " "6 $s"
 
   # пустое и чужое значение : оба семейства и очистка udp-fix, как раньше
   apply both "$@"
   any "^iptables: " "both $s"; any "^ip6tables: " "both $s"; need "^udfix$" 1 "both $s"
+  need "^create_ipset no-update$" 1 "both $s"
   apply garbage "$@"
   any "^iptables: " "garbage $s"; any "^ip6tables: " "garbage $s"; need "^udfix$" 1 "garbage $s"
 
   # семья выключена в конфиге : правил этой семьи нет вообще
   apply 4off "$@"
   none "^iptables: " "4off $s"; none "^ip6tables: " "4off $s"
-  need "^create_ipset no-update$" 1 "4off $s"
+  need "^create_ipset no-update$" 0 "4off $s"
 }
 
 # ---- init : диспетчер подкоманд ----

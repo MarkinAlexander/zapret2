@@ -187,5 +187,5 @@ R6='INPUT -t mangle -p udp -j NFQUEUE'
 suite bash
 suite sh
 command -v dash >/dev/null 2>&1 && suite dash
-command -v busybox >/dev/null 2>&1 && suite 'busybox sh' busybox sh
+command -v busybox >/dev/null 2>&1 && suite busybox sh
 echo 'ipt lock smoke ok'

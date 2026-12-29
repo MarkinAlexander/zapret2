@@ -52,10 +52,22 @@ case "$1" in
 		[ -f "$ST/set.$name" ] || { echo "ipset: set $name is not created" >&2; exit 1; }
 		: > "$ST/set.$name" ;;
 	restore)
+		# FAKE_IPSET_RANGE=split (ipset 7.x, по умолчанию) хранит диапазон отдельными
+		# элементами, joined (6.x) - одной строкой "a-b" (наблюдение на openwrt, ipset 7.21)
 		while read -r op name el; do
 			[ "$op" = add ] || continue
 			if [ -f "$ST/set.$name" ]; then
-				grep -qx -- "$el" "$ST/set.$name" || echo "$el" >> "$ST/set.$name"
+				case "$el" in *-*) a=${el%-*}; b=${el#*-} ;; *) a=$el; b=$el ;; esac
+				if [ "$a" = "$b" ] || [ "${FAKE_IPSET_RANGE:-split}" = joined ]; then
+					cur="|$(tr '\n' '|' < "$ST/set.$name")"
+					case "$cur" in *"|$el|"*) ;; *) echo "$el" >> "$ST/set.$name" ;; esac
+				else
+					cur="|$(tr '\n' '|' < "$ST/set.$name")"
+					while [ "$a" -le "$b" ]; do
+						case "$cur" in *"|$a|"*) ;; *) echo "$a" >> "$ST/set.$name" ;; esac
+						a=$((a + 1))
+					done
+				fi
 			else
 				[ "$ignore" = 1 ] || { echo "ipset: set $name is not created" >&2; exit 1; }
 			fi
@@ -68,39 +80,52 @@ chmod +x "$BIN"/*
 # port <ports> : один вызов ipt_port_ipset zport_tcp <ports> под текущим шеллом
 port() {
   local out rc
-  out=$(cd "$REPO" && FAKE_STATE="$ST" PATH="$BIN:$PATH" "${SH[@]}" -c '. common/ipt.sh; ipt_port_ipset zport_tcp "$1"' _ "$1" 2>&1)
+  # защита от зависания (перевёрнутый диапазон) — где timeout есть : в busybox его нет
+  local to=()
+  command -v timeout >/dev/null 2>&1 && to=(timeout 30)
+  out=$(cd "$REPO" && FAKE_STATE="$ST" PATH="$BIN:$PATH" "${to[@]}" "${SH[@]}" -c '. common/ipt.sh; ipt_port_ipset zport_tcp "$1"' _ "$1" 2>&1)
   rc=$?
   [ "$rc" = 0 ] && [ -z "$out" ] || fail "port $1: rc=$rc, вывод: $out"
 }
+setn() { [ "$(wc -l < "$ST/set.$1" | tr -d ' ')" = "$2" ] || fail "$3: в сете $1 $(( $(wc -l < "$ST/set.$1") )) элементов, ожидалось $2"; }
+sethas() { grep -qx -- "$2" "$ST/set.$1" || fail "$3: в сете $1 нет элемента $2"; }
 
 port_suite() {
   local s="$*"
   SH=($@)
   rm -rf "$ST"; mkdir -p "$ST"; : > "$ST/calls.log"
-  # сета нет : как прежде - flush (мимо), create, restore
+  # сета нет : как прежде - flush (мимо), create, restore ; диапазон развёрнут (7.x)
   port "80,443,50000-50099"
   need "^ipset: -q flush zport_tcp$" 1 "A $s"; need "^ipset: create zport_tcp bitmap:port range 0-65535$" 1 "A $s"
   need "^ipset: -! restore$" 1 "A $s"
-  setis zport_tcp "80 443 50000-50099 " "A $s"
+  setn zport_tcp 102 "A $s"; sethas zport_tcp 50050 "A $s"
   # тот же состав : только один ipset save
   : > "$ST/calls.log"
   port "80,443,50000-50099"
-  lines 1 "B $s"; need "^ipset: save zport_tcp$" 1 "B $s"
-  setis zport_tcp "80 443 50000-50099 " "B $s"
+  lines 1 "B $s"; need "^ipset: save zport_tcp$" 1 "B $s"; setn zport_tcp 102 "B $s"
   # порядок портов в конфиге не важен
   : > "$ST/calls.log"
-  port "443,80,50000-50099"
+  port "50000-50099,443,80"
   lines 1 "C $s"
+  # дыра внутри диапазона : состав отличается, перезаливаем
+  grep -vx -- 50050 "$ST/set.zport_tcp" > "$ST/set.zport_tcp.tmp" && mv -f "$ST/set.zport_tcp.tmp" "$ST/set.zport_tcp"
+  : > "$ST/calls.log"
+  port "80,443,50000-50099"
+  need "^ipset: -! restore$" 1 "C2 $s"; setn zport_tcp 102 "C2 $s"
+  # чужой элемент при том же конфиге : перезаливаем
+  echo 9999 >> "$ST/set.zport_tcp"
+  : > "$ST/calls.log"
+  port "80,443,50000-50099"
+  need "^ipset: -! restore$" 1 "C3 $s"; setn zport_tcp 102 "C3 $s"
   # другой состав : flush + restore, лишнее ушло
   : > "$ST/calls.log"
   port "80,443"
   need "^ipset: -q flush zport_tcp$" 1 "D $s"; need "^ipset: -! restore$" 1 "D $s"
   setis zport_tcp "80 443 " "D $s"
-  # чужой элемент в сете при том же конфиге : состав отличается, перезаливаем
-  echo 9999 >> "$ST/set.zport_tcp"
+  # перевёрнутый диапазон : сравнить нельзя, перезаливаем и не зацикливаемся
   : > "$ST/calls.log"
-  port "80,443"
-  need "^ipset: -! restore$" 1 "E $s"; setis zport_tcp "80 443 " "E $s"
+  port "80,443,50099-50000"
+  need "^ipset: -q flush zport_tcp$" 1 "Dr $s"; need "^ipset: -! restore$" 1 "Dr $s"
   # старый ipset без save : прежний flush + restore на каждом вызове
   export FAKE_IPSET_NO_SAVE=1
   : > "$ST/calls.log"
@@ -115,6 +140,33 @@ port_suite() {
   : > "$ST/calls.log"
   port "443"
   need "^ipset: -! restore$" 1 "G $s"; setis zport_tcp "443 " "G $s"
+  # ipset 6.x : диапазон одной строкой
+  export FAKE_IPSET_RANGE=joined
+  rm -f "$ST/set.zport_tcp"; : > "$ST/calls.log"
+  port "80,443,50000-50099"
+  setis zport_tcp "80 443 50000-50099 " "J $s"
+  : > "$ST/calls.log"
+  port "80,443,50000-50099"
+  lines 1 "J $s"; setis zport_tcp "80 443 50000-50099 " "J $s"
+  unset FAKE_IPSET_RANGE
+  # рабочий конфиг udp-портов с лабораторной openwrt : 16 токенов, 166 элементов
+  rm -f "$ST/set.zport_tcp"; : > "$ST/calls.log"
+  port "443,2408,2053,2083,2087,2096,8443,51820,50000-50099,1400,3478-3481,5349,19294-19344,53"
+  setn zport_tcp 166 "K $s"
+  : > "$ST/calls.log"
+  port "443,2408,2053,2083,2087,2096,8443,51820,50000-50099,1400,3478-3481,5349,19294-19344,53"
+  lines 1 "K $s"; need "^ipset: save zport_tcp$" 1 "K $s"
+  # в пределах одного запуска init сверенный сет не читается повторно :
+  # три вызова (out, in, keepalive) - одна сверка
+  : > "$ST/calls.log"
+  out=$(cd "$REPO" && FAKE_STATE="$ST" PATH="$BIN:$PATH" "${SH[@]}" -c '. common/ipt.sh; ipt_port_ipset zport_tcp "80,443"; ipt_port_ipset zport_tcp "80,443"; ipt_port_ipset zport_tcp "80,443"' 2>&1)
+  [ -z "$out" ] || fail "L $s: шум : $out"
+  need "^ipset: " 3 "L $s"; setis zport_tcp "80 443 " "L $s"
+  # тот же сет с другим списком портов в том же запуске - сверяется заново
+  : > "$ST/calls.log"
+  out=$(cd "$REPO" && FAKE_STATE="$ST" PATH="$BIN:$PATH" "${SH[@]}" -c '. common/ipt.sh; ipt_port_ipset zport_tcp "80,443"; ipt_port_ipset zport_tcp "80"' 2>&1)
+  [ -z "$out" ] || fail "M $s: шум : $out"
+  need "^ipset: " 4 "M $s"; setis zport_tcp "80 " "M $s"
 }
 
 # create_ipset no-update под текущим шеллом
