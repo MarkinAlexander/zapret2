@@ -104,9 +104,12 @@ family_suite() {
   apply garbage "$@"
   any "^iptables: " "garbage $s"; any "^ip6tables: " "garbage $s"; need "^udfix$" 1 "garbage $s"
 
-  # семья выключена в конфиге : правил этой семьи нет вообще
+  # семья выключена в конфиге : правил этой семьи нет вообще. Маскарад udp
+  #keenetic_udp_masq от DISABLE_IPV4 не зависит и на настоящем Keenetic
+  # (есть /bin/ndm) ставится и при выключенном IPv4 — как в исходном коде.
   apply 4off "$@"
-  none "^iptables: " "4off $s"; none "^ip6tables: " "4off $s"
+  none "^iptables: .*-j NFQUEUE" "4off $s"; none "^iptables: .*-j CONNMARK" "4off $s"; none "^iptables: .*-j DROP" "4off $s"
+  none "^ip6tables: " "4off $s"
   need "^create_ipset no-update$" 0 "4off $s"
 }
 
