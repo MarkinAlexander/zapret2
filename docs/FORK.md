@@ -37,6 +37,8 @@ notice for the underlying zapret2 code.
   of failing at once (see the section below)
 * **init : unchanged ipsets are not redone on every apply** — `ipt_port_ipset`
   in `common/ipt.sh`, `create_ipset.sh` in `no-update` mode
+* **init : linear `contains()`** — `common/base.sh` : `case` instead of the
+  quadratic `${1#*$2}`
 
 ## keenetic : udp masquerade rule is managed by zapret2
 
@@ -112,6 +114,15 @@ sh with fake iptables of all three generations and a held lock.
 Together with the lock wait this is what makes a repeated `start-fw` cheap
 enough to be the ndm hook's repair action. Covered by `tests/ipset_smoke.sh`
 under bash, sh, dash and busybox sh with a fake `ipset`.
+
+## init : linear `contains()`
+
+`contains()` in `common/base.sh` used `${1#*$2}` : busybox sh matches the
+pattern char by char, so on mipsel a restart spent ~95 s comparing the
+37 KB daemon argument string. The `case` variant is linear. Semantics are
+kept : an empty second argument is "not contains"; glob characters in the
+needle are literal (the zator sysv overlay has run this variant on keenetic
+for a long time). Covered by `tests/base_smoke.sh`.
 
 ## Tests
 

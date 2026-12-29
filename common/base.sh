@@ -1,3 +1,15 @@
+# zapret2 fork patches : linear contains() (GPL-3.0-or-later)
+# Copyright (c) 2026 Alexander Markin <sashamarkin@yandex.ru>
+# Developed for the zator project : https://github.com/AloofLibra/zator
+#
+# The fork modifications in this file are free software : you can redistribute
+# them and/or modify them under the terms of the GNU General Public License as
+# published by the Free Software Foundation, either version 3 of the License,
+# or (at your option) any later version (SPDX : GPL-3.0-or-later).
+#
+# The underlying zapret2 code in this file is MIT licensed :
+# Copyright (c) 2016-2026 bol-van, see docs/LICENSE.txt
+
 which()
 {
 	# on some systems 'which' command is considered deprecated and not installed by default
@@ -51,7 +63,12 @@ on_off_function()
 contains()
 {
 	# check if substring $2 contains in $1
-	[ "${1#*$2}" != "$1" ]
+	# fork : linear case instead of the quadratic ${1#*$2}. busybox sh
+	# matches the pattern char by char : on mipsel the upstream variant
+	# took ~95s per restart on a 37KB config string. empty $2 still means
+	# "not contains", as upstream
+	[ -n "$2" ] && case "$1" in *"$2"*) return 0 ;; esac
+	return 1
 }
 starts_with()
 {
