@@ -1,14 +1,37 @@
+# zapret2 fork patches : systemd unit that keeps the daemons alive (GPL-3.0-or-later)
+# Copyright (c) 2026 Alexander Markin <sashamarkin@yandex.ru>
+# Developed for the zator project : https://github.com/AloofLibra/zator
+#
+# The fork modifications in this file are free software : you can redistribute
+# them and/or modify them under the terms of the GNU General Public License as
+# published by the Free Software Foundation, either version 3 of the License,
+# or (at your option) any later version (SPDX : GPL-3.0-or-later).
+#
+# The underlying zapret2 code in this file is MIT licensed :
+# Copyright (c) 2016-2026 bol-van, see docs/LICENSE.txt
+
 [Unit]
 After=network-online.target
 Wants=network-online.target
 
+# fork : the init script forks the daemons itself and exits. with the upstream
+# "Type=forking" + "GuessMainPID=no" and no PIDFile systemd cannot find a
+# main process once ExecStart returns and immediately runs ExecStop : the
+# daemons are killed and the firewall cleared while the unit reports success
+# (verified live on systemd 249). if the start takes longer than the former
+# TimeoutSec=30sec at boot - 26 s were seen on a loaded vps before the daemon
+# was even started - the unit fails by timeout and the daemon dies with the
+# cgroup. either way zapret2 was down after every reboot and had to be
+# started by hand. PIDFile= is not an option : the pidfile name depends on
+# the daemon (nfqws2_N.pid, tpws2_N.pid) and there may be several. "oneshot"
+# + RemainAfterExit needs no main pid, ExecStop still runs the init's stop,
+# and the start timeout is off because loading lists at boot can be slow
 [Service]
-Type=forking
+Type=oneshot
+RemainAfterExit=yes
 Restart=no
-TimeoutSec=30sec
+TimeoutStartSec=0
 IgnoreSIGPIPE=no
-GuessMainPID=no
-RemainAfterExit=no
 ExecStart=/opt/zapret2/init.d/sysv/zapret2 start
 ExecStop=/opt/zapret2/init.d/sysv/zapret2 stop
 

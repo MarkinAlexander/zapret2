@@ -42,6 +42,9 @@ notice for the underlying zapret2 code.
 * **init : family limited apply and a zator-ready sysv init** —
   `ZAPRET_FW_FAMILY=4|6`, `start-fw4` / `start-fw6`, `Z2R_INIT_API`,
   `ZAPRET2_FW_FAMILY_API` (see the section below)
+* **systemd unit that keeps the daemons alive** — `init.d/systemd/zapret2.service` :
+  `Type=oneshot` + `RemainAfterExit=yes` instead of upstream's `Type=forking` +
+  `GuessMainPID=no`, no start timeout (see the section below)
 
 ## keenetic : udp masquerade rule is managed by zapret2
 
@@ -175,6 +178,34 @@ Each smoke repeats its scenarios under bash, `sh`, dash (strict POSIX) and
 busybox sh when present - the init runs under all of them (procd, sysv,
 systemd). Run : `bash tests/<name>_smoke.sh`, success prints `<name> smoke
 ok`.
+
+## systemd : the unit no longer kills zapret2 after start
+
+`init.d/systemd/zapret2.service` is byte-identical to upstream. The init
+script forks the daemons itself and exits. With upstream's `Type=forking` +
+`GuessMainPID=no` and no `PIDFile=`, systemd cannot find a main process once
+`ExecStart` returns and immediately runs `ExecStop` : the daemons are killed
+and the firewall cleared while the unit reports success. Verified live on
+systemd 249 (Ubuntu 22.04) : `Starting ... already running ... Applying
+nftables ... Stopping daemon 1 ... Clearing nftables ... Deactivated
+successfully ... Started zapret2.service`. If the start takes longer than the
+former `TimeoutSec=30sec` at boot - 26 s were seen on a loaded vps before the
+daemon was even started - the unit fails by timeout and the daemon dies with
+the control group. Either way zapret2 was down after every reboot on a
+systemd box and had to be started by hand.
+
+`PIDFile=` is not a fix : the pidfile name depends on the daemon
+(`nfqws2_N.pid`, `tpws2_N.pid`) and there may be several. The fork uses
+`Type=oneshot` + `RemainAfterExit=yes` : no main pid is needed, `ExecStop`
+still runs the init's `stop`, `systemctl status` shows `active (exited)`,
+and `TimeoutStartSec=0` because loading lists at boot can be slow. The boot
+cycle was verified on the live vps through systemd itself : `systemctl stop`
+clears everything, `systemctl start` brings the daemon up inside the service
+cgroup with the queue bound and the bypass working. `tests/fw_family_smoke.sh`
+guards the three directives.
+
+`nfqws2@.service` (`Type=notify`, one instance per config file, needs
+`make systemd`) is a different way to run and is not affected.
 
 ## Build
 

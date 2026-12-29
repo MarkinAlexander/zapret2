@@ -156,6 +156,10 @@ grep -q 'z2r_is_keenetic && z2r_keenetic_modules' "$REPO/init.d/sysv/zapret2" ||
 [ "$(grep -c '</dev/null' "$REPO/init.d/sysv/zapret2")" -ge 3 ] || fail 'init: run_daemon без </dev/null'
 [ "$(grep -c '2>>"\$ERRLOG"' "$REPO/init.d/sysv/zapret2")" -eq 3 ] || fail 'init: run_daemon без ERRLOG'
 ! grep -q 'PIDILE' "$REPO/init.d/sysv/zapret2" || fail 'init: опечатка в PIDFILE'
+# systemd : Type=forking без PIDFile убивает демонов сразу после ExecStart (systemd 249, живой случай)
+grep -qx 'Type=oneshot' "$REPO/init.d/systemd/zapret2.service" || fail 'unit: Type=oneshot обязателен'
+grep -qx 'RemainAfterExit=yes' "$REPO/init.d/systemd/zapret2.service" || fail 'unit: RemainAfterExit=yes обязателен'
+! grep -q '^Type=forking\|^GuessMainPID=\|^TimeoutSec=' "$REPO/init.d/systemd/zapret2.service" || fail 'unit: вернулись forking/GuessMainPID/TimeoutSec'
 # bash-измы : init работает под busybox ash и dash (комментарии не в счёт)
 BASHISM='\$\{[A-Za-z_]+(\^\^|,,)\}|\$\{![A-Za-z_]|BASH_SOURCE|&>|\[\[ |\$'"'"'|read -a|declare |typeset '
 if grep -nE "$BASHISM" "$REPO/init.d/sysv/zapret2" | grep -vE '^[0-9]+:\s*#' | grep -q .; then
