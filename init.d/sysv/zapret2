@@ -7,16 +7,173 @@
 # Default-Stop:      0 1 6
 ### END INIT INFO
 
+# zapret2 fork patches : zator ready sysv init (GPL-3.0-or-later)
+# Copyright (c) 2026 Alexander Markin <sashamarkin@yandex.ru>
+# Developed for the zator project : https://github.com/AloofLibra/zator
+#
+# The fork modifications in this file are free software : you can redistribute
+# them and/or modify them under the terms of the GNU General Public License as
+# published by the Free Software Foundation, either version 3 of the License,
+# or (at your option) any later version (SPDX : GPL-3.0-or-later).
+#
+# The underlying zapret2 code in this file is MIT licensed :
+# Copyright (c) 2016-2026 bol-van, see docs/LICENSE.txt
+
 SCRIPT=$(readlink -f "$0")
 EXEDIR=$(dirname "$SCRIPT")
 ZAPRET_BASE=$(readlink -f "$EXEDIR/../..")
 . "$EXEDIR/functions"
+
+# zator reads this marker. 1 = the init already carries everything zator used
+# to patch in by replacing the init with its own overlay : keenetic kernel
+# modules, bind-fix for generated packets, linear contains() (in base.sh),
+# start-fw4 / start-fw6. with the marker zator leaves the native init alone,
+# and a fresh fork release no longer goes stale under an old overlay. the
+# number grows only together with a fork release that changes the init for
+# zator; no marker (official build, old fork) = zator installs its overlay
+Z2R_INIT_API=1
+
+z2r_is_keenetic()
+{
+	[ -x /bin/ndm ] || command -v ndmc >/dev/null 2>&1
+}
+
+# keenetic : xt modules are not autoloaded. without xt_NFQUEUE the rules
+# cannot be created at all
+z2r_keenetic_modules()
+{
+	local mod
+	for mod in xt_multiport xt_connbytes xt_NFQUEUE; do
+		if lsmod 2>/dev/null | grep -q "^$mod "; then
+			echo "$mod.ko is already loaded"
+		elif insmod "/lib/modules/$(uname -r)/$mod.ko" >/dev/null 2>&1; then
+			echo "$mod.ko loaded"
+		elif [ "$mod" = xt_multiport ]; then
+			echo "Cannot find xt_multiport.ko kernel module, this make some problems. Or not."
+		else
+			echo "Cannot find $mod.ko kernel module, aborting"
+			exit 1
+		fi
+	done
+}
+
+# z2r: bind-fix for generated packets at PBR (keenetic).
+# nfqws2 always ors its loop prevention bit 0x40000000 into the fwmark of
+# generated packets (--fwmark), while keeneticos matches the policy mark in
+# ip rule as a whole word ("from all fwmark 0xffffaad lookup N"). without
+# bind-fix fakes and reordered/replayed segments leave the policy table to
+# main (the default provider) and are lost on the second one : a client of
+# the second policy loses internet as soon as NFQUEUE covers both wans.
+# bind-fix pins the raw socket to the outgoing interface through
+# SO_BINDTODEVICE. the decision is taken at daemon start, not in the config :
+# auto = 2+ interfaces in IFACE_WAN OR any fwmark rule with a lookup other
+# than main/254. keeneticos keeps service fwmark rules without PBR too
+# (0x4d6167xx, 0xffffaa0-b1), so auto may enable bind-fix on a single
+# provider as well : a live A/B showed it is harmless (one extra setsockopt
+# per rawsend), and a false negative on PBR breaks the policy client's
+# internet - over-detection is the safe direction.
+# Z2R_KEENETIC_BINDFIX: auto (by PBR facts) | 1 (always) | 0 (never).
+# keenetic only : on a VPS with fwmark routing auto would enable bind-fix by
+# itself
+z2r_bindfix_wanted()
+{
+	z2r_is_keenetic || return 1
+	case "${Z2R_KEENETIC_BINDFIX:-auto}" in
+		0|off|no|false) return 1 ;;
+		1|on|yes|true) return 0 ;;
+	esac
+	# PBR : several wan interfaces in the list
+	set -- $IFACE_WAN
+	[ $# -ge 2 ] && return 0
+	# PBR by keenetic access policies : fwmark into a policy table
+	command -v ip >/dev/null 2>&1 || return 1
+	ip -4 rule show 2>/dev/null | awk '/fwmark/ && /lookup/ { for (i=1;i<=NF;i++) if ($i=="lookup" && $(i+1)!="main" && $(i+1)!="254") found=1 } END { exit !found }' && return 0
+	ip -6 rule show 2>/dev/null | awk '/fwmark/ && /lookup/ { for (i=1;i<=NF;i++) if ($i=="lookup" && $(i+1)!="main" && $(i+1)!="254") found=1 } END { exit !found }' && return 0
+	return 1
+}
+
+# nfqws2 args prefixed with --bind-fix4/--bind-fix6. global options must go
+# before the first profile/--new, hence the prefix. option support is taken
+# from --help of the actual build : official and old releases may not know
+# them, then the daemon starts as before
+z2r_bindfix_args()
+{
+	local bin="$1" args="$2"
+
+	z2r_bindfix_wanted || { printf '%s\n' "$args"; return 0; }
+	local help prefix="" opt
+	help="$("$bin" --help 2>&1)"
+	for opt in --bind-fix4 --bind-fix6; do
+		case " $args " in *" $opt "*) continue ;; esac
+		case "$help" in *"$opt"*) prefix="${prefix}${prefix:+ }$opt" ;; esac
+	done
+	printf '%s\n' "${prefix:+$prefix${args:+ }}$args"
+}
+
+# z2r: run_daemon override (upstream one is in init.d/sysv/functions).
+# the daemon must not sit in the terminal's process group of an interactive
+# menu session : nfqws2 installs its own sigaction handlers for INT/TERM/HUP
+# and overwrites an inherited SIG_IGN, so only group/session separation
+# protects it from Ctrl+C and SIGHUP. setsid when present (newer keenetic
+# feeds) gives the daemon its own session; otherwise job control (set -m)
+# gives the background job its own process group in busybox ash, but only on
+# a live controlling tty (under uhttpd CGI with a dead pty busybox ash spins
+# forever on set -m, the daemon never spawns and the panel buttons hang);
+# the last resort is a plain &. daemon stdin is always /dev/null so it never
+# inherits the caller's socket/pipe. stderr goes to /tmp/<daemon>_N.err,
+# truncated on each start (harmless seccomp: lines are filtered by the
+# caller). upstream pidfile format ${DAEMONBASE}_N.pid is preserved
+run_daemon()
+{
+	# $1 - daemon number : 1,2,3,...
+	# $2 - daemon
+	# $3 - daemon args
+	# use $PIDDIR/$DAEMONBASE$1.pid as pidfile
+
+	local DAEMONBASE="$(basename "$2")"
+	local PID= PIDFILE=$PIDDIR/${DAEMONBASE}_$1.pid
+	case "$DAEMONBASE" in
+		*nfqws2) set -- "$1" "$2" "$(z2r_bindfix_args "$2" "$3")" ;;
+	esac
+	echo "Starting daemon $1: $2 $3"
+
+	[ -f "$PIDFILE" ] && {
+		read PID <"$PIDFILE"
+		[ -d "/proc/$PID" ] || PID=
+	}
+
+	if [ -n "$PID" ]; then
+		echo already running
+	else
+		ERRLOG="/tmp/${DAEMONBASE}_$1.err"
+		: > "$ERRLOG"
+		if command -v setsid >/dev/null 2>&1; then
+			setsid "$2" $3 </dev/null >/dev/null 2>>"$ERRLOG" &
+			PID=$!
+		elif [ -t 0 ]; then
+			set -m 2>/dev/null
+			"$2" $3 </dev/null >/dev/null 2>>"$ERRLOG" &
+			PID=$!
+			set +m 2>/dev/null
+		else
+			"$2" $3 </dev/null >/dev/null 2>>"$ERRLOG" &
+			PID=$!
+		fi
+		if [ -n "$PID" ]; then
+			echo $PID >$PIDFILE
+		else
+			echo could not start daemon $1 : $2 $3
+			false
+		fi
+	fi
+}
 
 NAME=zapret
 DESC=anti-zapret
 
 do_start()
 {
+	z2r_is_keenetic && z2r_keenetic_modules
 	zapret_run_daemons
 	[ "$INIT_APPLY_FW" != "1" ] || { zapret_apply_firewall; }
 }
@@ -43,8 +200,21 @@ case "$1" in
 	start-fw|start_fw)
 		zapret_apply_firewall
 		;;
+
 	stop-fw|stop_fw)
 		zapret_unapply_firewall
+		;;
+
+	# fork : apply one family only (ZAPRET_FW_FAMILY, common/ipt.sh). the
+	# keenetic ndm hook uses them to repair the family whose rules were lost
+	start-fw4|start_fw4)
+		ZAPRET_FW_FAMILY=4
+		zapret_apply_firewall
+		;;
+
+	start-fw6|start_fw6)
+		ZAPRET_FW_FAMILY=6
+		zapret_apply_firewall
 		;;
 
 	restart-fw|restart_fw)
@@ -55,9 +225,11 @@ case "$1" in
 	start-daemons|start_daemons)
 		zapret_run_daemons
 		;;
+
 	stop-daemons|stop_daemons)
 		zapret_stop_daemons
 		;;
+
 	restart-daemons|restart_daemons)
 		zapret_stop_daemons
 		zapret_run_daemons
@@ -66,15 +238,17 @@ case "$1" in
 	reload-ifsets|reload_ifsets)
 		zapret_reload_ifsets
 		;;
+
 	list-ifsets|list_ifsets)
 		zapret_list_ifsets
 		;;
+
 	list-table|list_table)
 		zapret_list_table
 		;;
 
   *)
-	echo "Usage: $SCRIPT {start|stop|restart|start-fw|stop-fw|restart-fw|start-daemons|stop-daemons|restart-daemons|reload-ifsets|list-ifsets|list-table}" >&2
+	echo "Usage: $SCRIPT {start|stop|restart|start-fw|start-fw4|start-fw6|stop-fw|restart-fw|start-daemons|stop-daemons|restart-daemons|reload-ifsets|list-ifsets|list-table}" >&2
 	exit 1
 	;;
 esac

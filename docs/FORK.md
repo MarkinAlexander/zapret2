@@ -39,6 +39,9 @@ notice for the underlying zapret2 code.
   in `common/ipt.sh`, `create_ipset.sh` in `no-update` mode
 * **init : linear `contains()`** — `common/base.sh` : `case` instead of the
   quadratic `${1#*$2}`
+* **init : family limited apply and a zator-ready sysv init** —
+  `ZAPRET_FW_FAMILY=4|6`, `start-fw4` / `start-fw6`, `Z2R_INIT_API`,
+  `ZAPRET2_FW_FAMILY_API` (see the section below)
 
 ## keenetic : udp masquerade rule is managed by zapret2
 
@@ -123,6 +126,44 @@ pattern char by char, so on mipsel a restart spent ~95 s comparing the
 kept : an empty second argument is "not contains"; glob characters in the
 needle are literal (the zator sysv overlay has run this variant on keenetic
 for a long time). Covered by `tests/base_smoke.sh`.
+
+## init : family limited apply and a zator-ready sysv init
+
+**Family limited apply.** `ZAPRET_FW_FAMILY=4` or `6` in the environment
+makes the iptables apply touch one family only : NFQUEUE rules of
+`_fw_nfqws_post/pre4|6`, the CONNMARK and ICMP DROP rules of
+`zapret_do_icmp_filter`, and the keenetic udp masquerade (ipv4 only).
+Port sets are shared and made once, `create_ipset no-update` runs as usual,
+the `10-keenetic-udp-fix` cleanup (a one time ipv4 nat job with a dozen
+processes) is skipped in a limited apply. Empty or unknown value : both
+families, as before. The sysv init exposes it as `start-fw4` / `start-fw6`;
+the keenetic ndm hook of zator uses them to repair only the family whose
+rules were lost. `init.d/sysv/functions` carries the flag
+`ZAPRET2_FW_FAMILY_API=1` : the hook reads the line without running
+anything and stays with `start-fw` on builds without it.
+
+**Zator-ready sysv init.** zator used to replace `init.d/sysv/zapret2` with
+its own overlay on every install and deploy, and the copy went stale with
+every fork release. The fork init now carries the overlay's content itself :
+
+* `Z2R_INIT_API=1` : zator reads the marker and leaves the native init in
+  place when the number is not lower than it requires ; no marker (official
+  build, old fork) = zator installs its overlay. The number grows only
+  together with a fork release that changes the init for zator ;
+* keenetic kernel modules (`xt_multiport`, `xt_connbytes`, `xt_NFQUEUE`) at
+  `start`, keenetic firmware only (`/bin/ndm` or `ndmc`) ;
+* bind-fix for generated packets at PBR (`Z2R_KEENETIC_BINDFIX=auto|1|0`,
+  `--bind-fix4/6` prefixed to the nfqws2 args when the build knows them),
+  keenetic only : on a VPS with fwmark routing `auto` would enable it by
+  itself ;
+* `run_daemon` : the daemon gets its own session / process group (`setsid`,
+  job control on a live tty, plain `&` as the last resort), stdin from
+  `/dev/null`, stderr to `/tmp/<daemon>_N.err` truncated on each start.
+  nfqws2 overwrites inherited SIG_IGN with its own handlers, so only group
+  separation protects it from Ctrl+C and SIGHUP of an interactive menu.
+
+Covered by `tests/fw_family_smoke.sh` : the apply per family with fake
+iptables, the init dispatch, the markers and a bashism guard of the init.
 
 ## Tests
 

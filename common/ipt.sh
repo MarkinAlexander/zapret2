@@ -42,6 +42,20 @@ ipt6_wait_detect()
 	return 0
 }
 
+# fork : family limited firewall apply. ZAPRET_FW_FAMILY=4|6 makes the
+# iptables apply touch one family only (start-fw4 / start-fw6 in the sysv
+# init) : the keenetic ndm hook restores just the family whose rules were
+# lost. anything else, including empty, means both families as before.
+# port sets are shared by both families and are made once
+fw_family_skipped()
+{
+	# $1 - family of the caller : 4|6
+	case "${ZAPRET_FW_FAMILY:-}" in
+		4|6) [ "$ZAPRET_FW_FAMILY" != "$1" ] ;;
+		*) return 1 ;;
+	esac
+}
+
 ipt()
 {
 	ipt_wait_detect
@@ -148,6 +162,7 @@ _fw_nfqws_post4()
 	# $2 - iptable filter for ipv4
 	# $3 - queue number
 	# $4 - wan interface names space separated
+	fw_family_skipped 4 && return 0
 	[ "$DISABLE_IPV4" = "1" -o -z "$2" ] || {
 		local i
 
@@ -169,6 +184,7 @@ _fw_nfqws_post6()
 	# $2 - iptable filter for ipv6
 	# $3 - queue number
 	# $4 - wan interface names space separated
+	fw_family_skipped 6 && return 0
 	[ "$DISABLE_IPV6" = "1" -o -z "$2" ] || {
 		local i
 
@@ -200,6 +216,7 @@ _fw_nfqws_pre4()
 	# $2 - iptable filter for ipv4
 	# $3 - queue number
 	# $4 - wan interface names space separated
+	fw_family_skipped 4 && return 0
 	[ "$DISABLE_IPV4" = "1" -o -z "$2" ] || {
 		local i
 
@@ -224,6 +241,7 @@ _fw_nfqws_pre6()
 	# $2 - iptable filter for ipv6
 	# $3 - queue number
 	# $4 - wan interface names space separated
+	fw_family_skipped 6 && return 0
 	[ "$DISABLE_IPV6" = "1" -o -z "$2" ] || {
 		local i
 
@@ -288,7 +306,7 @@ ipt_port_ipset()
 	differs=0
 	if saved="$(ipset save "$name" 2>/dev/null)"; then
 		member=
-		# порядок строк add в save не гарантирован - сравниваем как множества
+		# the order of add lines in save is not guaranteed : compare as sets
 		IFS='
 '
 		for line in $saved; do
@@ -390,12 +408,12 @@ zapret_do_icmp_filter()
 	local FW_EXTRA_PRE= FW_EXTRA_POST=
 
 	[ "$FILTER_TTL_EXPIRED_ICMP" = 1 ] && {
-		[ "$DISABLE_IPV4" = 1 ] || {
+		[ "$DISABLE_IPV4" = 1 ] || fw_family_skipped 4 || {
 			ipt_add_del $1 POSTROUTING -t mangle -m mark --mark $DESYNC_MARK/$DESYNC_MARK -j CONNMARK --or-mark $DESYNC_MARK
 			ipt_add_del $1 INPUT -p icmp -m icmp --icmp-type time-exceeded -m connmark --mark $DESYNC_MARK/$DESYNC_MARK -j DROP
 			ipt_add_del $1 FORWARD -p icmp -m icmp --icmp-type time-exceeded -m connmark --mark $DESYNC_MARK/$DESYNC_MARK -j DROP
 		}
-		[ "$DISABLE_IPV6" = 1 ] || {
+		[ "$DISABLE_IPV6" = 1 ] || fw_family_skipped 6 || {
 			ipt6_add_del $1 POSTROUTING -t mangle -m mark --mark $DESYNC_MARK/$DESYNC_MARK -j CONNMARK --or-mark $DESYNC_MARK
 			ipt6_add_del $1 INPUT -p icmpv6 -m icmp6 --icmpv6-type time-exceeded -m connmark --mark $DESYNC_MARK/$DESYNC_MARK -j DROP
 			ipt6_add_del $1 FORWARD -p icmpv6 -m icmp6 --icmpv6-type time-exceeded -m connmark --mark $DESYNC_MARK/$DESYNC_MARK -j DROP

@@ -30,6 +30,8 @@ keenetic_udp_masq()
 {
 	# $1 - 1 - add, 0 - del
 	[ -x /bin/ndm ] || return 0
+	# fork : the masquerade is ipv4 only, nothing to do in an ipv6 limited apply
+	[ "${ZAPRET_FW_FAMILY:-}" = 6 ] && return 0
 	local wan wanif rule
 
 	# use IFACE_WAN if defined. if not - search for interfaces with default route
@@ -74,9 +76,13 @@ zapret_apply_firewall()
 	zapret_do_firewall 1 "$@"
 
 	# fork : builds with --fake-snat do not need the 10-keenetic-udp-fix
-	# custom.d file - drop it with its stale rules, then bring our own rule
-	[ "$FWTYPE" = iptables ] && [ -n "$ZAPRET_BASE" ] && [ -f "$ZAPRET_BASE/common/keenetic-udp-fix-remove.sh" ] && \
+	# custom.d file - drop it with its stale rules, then bring our own rule.
+	# a family limited apply (ZAPRET_FW_FAMILY=4|6, the ndm hook repair)
+	# skips the cleanup : it is a one time ipv4 nat job with a dozen processes
+	case "${ZAPRET_FW_FAMILY:-}" in 4|6) fw_family_limited=1 ;; *) fw_family_limited= ;; esac
+	if [ -z "$fw_family_limited" ] && [ "$FWTYPE" = iptables ] && [ -n "$ZAPRET_BASE" ] && [ -f "$ZAPRET_BASE/common/keenetic-udp-fix-remove.sh" ]; then
 		ZAPRET_BASE="$ZAPRET_BASE" DESYNC_MARK="$DESYNC_MARK" sh "$ZAPRET_BASE/common/keenetic-udp-fix-remove.sh"
+	fi
 
 	keenetic_udp_masq 1
 
