@@ -138,9 +138,11 @@ the `10-keenetic-udp-fix` cleanup (a one time ipv4 nat job with a dozen
 processes) is skipped in a limited apply. Empty or unknown value : both
 families, as before. The sysv init exposes it as `start-fw4` / `start-fw6`;
 the keenetic ndm hook of zator uses them to repair only the family whose
-rules were lost. `init.d/sysv/functions` carries the flag
-`ZAPRET2_FW_FAMILY_API=1` : the hook reads the line without running
-anything and stays with `start-fw` on builds without it.
+rules were lost. The init carries the flag `ZAPRET2_FW_FAMILY_API=1` (and
+`functions` keeps a copy for documentation) : the hook reads the line from the
+INIT itself without running anything — the init is what receives the command,
+and on keenetic zator may replace the init with its overlay while `functions`
+stays native — and stays with `start-fw` on builds without it.
 
 **Zator-ready sysv init.** zator used to replace `init.d/sysv/zapret2` with
 its own overlay on every install and deploy, and the copy went stale with

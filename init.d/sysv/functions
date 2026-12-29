@@ -13,11 +13,12 @@
 
 # init script functions library for desktop linux systems
 
-# fork : support flag for the keenetic ndm hook of zator. 1 = the init knows
-# ZAPRET_FW_FAMILY and the start-fw4 / start-fw6 subcommands (init.d/sysv/
-# zapret2, common/ipt.sh). the hook reads this line without running anything
-# and stays with start-fw on builds without it. the number grows together
-# with Z2R_INIT_API in init.d/sysv/zapret2 : the init changed for the hook
+# fork : support flag for the family limited firewall apply : ZAPRET_FW_FAMILY
+# and start-fw4 / start-fw6 (init.d/sysv/zapret2, common/ipt.sh). the same
+# line lives in the init itself - that is the copy the keenetic ndm hook of
+# zator reads, because the init is what receives the command. the number
+# grows together with Z2R_INIT_API in init.d/sysv/zapret2 : the init changed
+# for the hook
 ZAPRET2_FW_FAMILY_API=1
 
 ZAPRET_BASE=${ZAPRET_BASE:-/opt/zapret2}

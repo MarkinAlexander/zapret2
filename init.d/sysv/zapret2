@@ -33,6 +33,14 @@ ZAPRET_BASE=$(readlink -f "$EXEDIR/../..")
 # zator; no marker (official build, old fork) = zator installs its overlay
 Z2R_INIT_API=1
 
+# support flag for the keenetic ndm hook of zator : 1 = this init knows
+# ZAPRET_FW_FAMILY and start-fw4 / start-fw6 (common/ipt.sh). the hook reads
+# THIS file - the one that receives the command - and not functions : on
+# keenetic zator may replace the init with its overlay while functions stays
+# native, and a flag from the wrong file would make the hook send a subcommand
+# the init does not know. builds without the line stay with start-fw
+ZAPRET2_FW_FAMILY_API=1
+
 z2r_is_keenetic()
 {
 	[ -x /bin/ndm ] || command -v ndmc >/dev/null 2>&1

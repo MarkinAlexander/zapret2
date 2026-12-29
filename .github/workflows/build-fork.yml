@@ -479,6 +479,8 @@ jobs:
       - name: Create release bundles
         run: |
           rm -rf ${{ env.repo_dir }}/.git*
+          # смоки живут только в репозитории : ни в один бандл они не едут
+          rm -rf ${{ env.repo_dir }}/tests
           find ${{ env.repo_dir }}/binaries -type f -exec sha256sum {} \; >sha256sum.txt
           tar --owner=0 --group=0 -c ${{ env.repo_dir }} | pigz -11 >${{ env.repo_dir }}.tar.gz
           zip -9qr ${{ env.repo_dir }}.zip ${{ env.repo_dir }}

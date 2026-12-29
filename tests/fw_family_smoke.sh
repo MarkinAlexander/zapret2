@@ -142,6 +142,8 @@ init_suite() {
 
 # ---- статика : метки и ограничения ----
 grep -qx 'Z2R_INIT_API=1' "$REPO/init.d/sysv/zapret2" || fail 'init: нет метки Z2R_INIT_API=1 отдельной строкой'
+# признак start-fw4/6 хук читает из самого init : он и принимает команду
+grep -qx 'ZAPRET2_FW_FAMILY_API=1' "$REPO/init.d/sysv/zapret2" || fail 'init: нет метки ZAPRET2_FW_FAMILY_API=1 отдельной строкой'
 grep -qx 'ZAPRET2_FW_FAMILY_API=1' "$REPO/init.d/sysv/functions" || fail 'functions: нет метки ZAPRET2_FW_FAMILY_API=1 отдельной строкой'
 awk '/^z2r_bindfix_wanted\(\)/,/^}/' "$REPO/init.d/sysv/zapret2" | grep -v '^\s*#' | sed '1,/^{/d' | head -n 1 | grep -qx '	z2r_is_keenetic || return 1' || fail 'init: bind-fix не ограничен Keenetic'
 grep -q 'z2r_is_keenetic && z2r_keenetic_modules' "$REPO/init.d/sysv/zapret2" || fail 'init: модули ядра не ограничены Keenetic'
