@@ -1,5 +1,17 @@
 #!/bin/sh
 
+# zapret2 fork patches : no-update creates only missing ipsets (GPL-3.0-or-later)
+# Copyright (c) 2026 Alexander Markin <sashamarkin@yandex.ru>
+# Developed for the zator project : https://github.com/AloofLibra/zator
+#
+# The fork modifications in this file are free software : you can redistribute
+# them and/or modify them under the terms of the GNU General Public License as
+# published by the Free Software Foundation, either version 3 of the License,
+# or (at your option) any later version (SPDX : GPL-3.0-or-later).
+#
+# The underlying zapret2 code in this file is MIT licensed :
+# Copyright (c) 2016-2026 bol-van, see docs/LICENSE.txt
+
 # create ipset or ipfw table from resolved ip's
 # $1=no-update    - do not update ipset, only create if its absent
 # $1=clear        - clear ipset
@@ -93,6 +105,14 @@ create_ipset()
 		FAMILY=inet6
 	else
 		FAMILY=inet
+	fi
+	# fork : no-update only creates missing sets. existing ones are found
+	# with one "ipset list -n" (IPSET_EXISTING) instead of a failing
+	# "ipset create" per set on every firewall apply
+	if [ "$NO_UPDATE" = 1 ] && [ -n "$IPSET_EXISTING" ]; then
+		for e in $IPSET_EXISTING; do
+			[ "$e" = "$2" ] && return 0
+		done
 	fi
 	ipset create $2 $3 $4 family $FAMILY 2>/dev/null || {
 		[ "$NO_UPDATE" = "1" ] && return 0
@@ -246,6 +266,8 @@ else
 				[ "$RAMSIZE" -lt "110000" ] && SAVERAM=1
 			}
 			print_reloading_backend ipset
+			# fork : в no-update имена существующих сетов берём одним вызовом
+			[ "$NO_UPDATE" = 1 ] && IPSET_EXISTING="$(ipset list -n 2>/dev/null)"
 			[ "$DISABLE_IPV4" != "1" ] && {
 				create_ipset 4 $ZIPSET hash:net "$IPSET_OPT" "$ZIPLIST" "$ZIPLIST_USER"
 				create_ipset 4 $ZIPSET_IPBAN hash:net "$IPSET_OPT" "$ZIPLIST_IPBAN" "$ZIPLIST_USER_IPBAN"

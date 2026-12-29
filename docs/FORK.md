@@ -35,6 +35,8 @@ notice for the underlying zapret2 code.
 * **init : iptables wrappers wait for xtables-lock** — `common/ipt.sh` :
   every `iptables` / `ip6tables` call of the init waits for the lock instead
   of failing at once (see the section below)
+* **init : unchanged ipsets are not redone on every apply** — `ipt_port_ipset`
+  in `common/ipt.sh`, `create_ipset.sh` in `no-update` mode
 
 ## keenetic : udp masquerade rule is managed by zapret2
 
@@ -92,6 +94,24 @@ A stuck lock holder is rare; a lost rule costs a support case. The option
 is independent of `FW_EXTRA_PRE` (user extras keep their place right after
 it). Covered by `tests/ipt_lock_smoke.sh` under bash, sh, dash and busybox
 sh with fake iptables of all three generations and a held lock.
+
+## init : unchanged ipsets are not redone on every apply
+
+* `ipt_port_ipset` (`common/ipt.sh`) flushed and refilled every port set on
+  every apply : five processes per call, three calls per set (out, in and
+  keepalive share `zport_tcp` / `zport_udp`), and a short window with an
+  empty set during which packets to the port bypassed NFQUEUE. Now one
+  `ipset save <set>` is compared with the expected `add` lines as a set
+  (order free, prefix safe : `443` does not match `4430`); flush + restore
+  only when the content differs. No set or no `save` : the old path.
+* `create_ipset.sh no-update` created missing sets by letting `ipset create`
+  fail once per set (six calls per apply). The existing set names are now
+  taken with one `ipset list -n` ; missing sets are created and filled as
+  before. No `list -n` : the old path. Forced updates are untouched.
+
+Together with the lock wait this is what makes a repeated `start-fw` cheap
+enough to be the ndm hook's repair action. Covered by `tests/ipset_smoke.sh`
+under bash, sh, dash and busybox sh with a fake `ipset`.
 
 ## Tests
 

@@ -276,10 +276,45 @@ ipt_port_ipset()
 {
 	# $1 - ipset name
 	# $2 - ports
-	ipset -q flush $1 || {
-		ipset create $1 bitmap:port range 0-65535 || return
-	}
-	echo "$2" | tr ',' '\n' | sed -nEe "s/^.+$/add $1 &/p" | ipset -! restore
+	# fork : flush and restore only when the set content differs (one
+	# "ipset save" against the expected add lines). upstream flushed and
+	# refilled every port set on every apply : five processes per call,
+	# three calls per set (out, in and keepalive share it), and a short
+	# window with an empty set, during which packets to the port bypassed
+	# NFQUEUE. no set or no "save" - as before
+	local name="$1" ports="$2" saved line port member n m differs oldifs="$IFS"
+	n=0
+	m=0
+	differs=0
+	if saved="$(ipset save "$name" 2>/dev/null)"; then
+		member=
+		# порядок строк add в save не гарантирован - сравниваем как множества
+		IFS='
+'
+		for line in $saved; do
+			case "$line" in
+				"add $name "*)
+					n=$((n + 1))
+					member="$member|$line|"
+					;;
+			esac
+		done
+		IFS=,
+		for port in $ports; do
+			m=$((m + 1))
+			case "$member" in
+				*"|add $name $port|"*) ;;
+				*) differs=1 ;;
+			esac
+		done
+		IFS="$oldifs"
+		[ "$n" = "$m" ] || differs=1
+		[ "$differs" = 1 ] || return 0
+		ipset -q flush "$name"
+	else
+		ipset -q flush "$name" || ipset create "$name" bitmap:port range 0-65535 || return
+	fi
+	echo "$ports" | tr ',' '\n' | sed -nEe "s/^.+$/add $name &/p" | ipset -! restore
 }
 
 ipt_first_packets()
