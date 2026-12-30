@@ -241,6 +241,8 @@ zapret2 builds.
 ## Build
 
 Releases are built by the `build-fork` workflow (version default:
-`v1.0.9-reasm-fix-snat3`). The default version string identifies binaries
-carrying these patches. `v1.0.9-reasm-fix-snat2` (superseded) rewrote whole
+`v1.0.9-reasm-fix-keeninit`). The default version string identifies binaries
+carrying these patches; `keeninit` marks releases whose changes live in the
+init/firewall shell layer while the binaries stay on the `reasm-fix` patch
+line. `v1.0.9-reasm-fix-snat2` (superseded) rewrote whole
 UDP packets too and is broken on keenetic NDM - do not use it.
