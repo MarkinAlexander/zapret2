@@ -57,7 +57,15 @@ z2r_keenetic_modules()
 		elif insmod "/lib/modules/$(uname -r)/$mod.ko" >/dev/null 2>&1; then
 			echo "$mod.ko loaded"
 		elif [ "$mod" = xt_multiport ]; then
-			echo "Cannot find xt_multiport.ko kernel module, this make some problems. Or not."
+			# the standard config builds its port sets as ipsets and never uses
+			# the multiport match : only custom.d scripts may reference it
+			# (50-discord-media, 40-webserver, 50-nfqws-ipset examples). the
+			# keeneticos firmware does not ship the module (it comes with the
+			# "kernel modules for netfilter" os component), so stay quiet
+			# unless a custom script actually wants it
+			if [ -d "$EXEDIR/init.d/custom.d" ] && grep -qrs multiport "$EXEDIR/init.d/custom.d"; then
+				echo "Cannot find xt_multiport.ko kernel module, this make some problems. Or not."
+			fi
 		else
 			echo "Cannot find $mod.ko kernel module, aborting"
 			exit 1

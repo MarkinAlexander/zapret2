@@ -207,6 +207,37 @@ guards the three directives.
 `nfqws2@.service` (`Type=notify`, one instance per config file, needs
 `make systemd`) is a different way to run and is not affected.
 
+## keenetic : "Cannot find xt_multiport.ko" is harmless and usually silent
+
+On Keenetic the init loads three kernel modules before touching the firewall:
+`xt_connbytes` (per-connection packet counters for the connbytes match),
+`xt_NFQUEUE` (the queue target nfqws2 reads packets from) and `xt_multiport`
+(the `-m multiport` iptables match). The first two are required - without
+them the rules cannot be created and the init aborts. `xt_multiport` is not:
+the standard zapret2 config never uses the multiport match because port sets
+are built as ipsets (`zport_tcp` / `zport_udp`), and only the custom.d
+examples (`50-discord-media`, `40-webserver`, `50-nfqws-ipset`) reference
+`-m multiport`.
+
+The KeeneticOS firmware does not ship `xt_multiport.ko`, so on every
+start/restart the init used to print
+`Cannot find xt_multiport.ko kernel module, this make some problems. Or not.`
+Even then it was informational only - upstream wording ("Or not.") already
+said as much. Since the fork's init reads the active custom.d before
+complaining, the message is now printed only when a custom script actually
+references multiport; standard setups stay silent and keep working exactly
+as before.
+
+If you do use a custom.d script with `-m multiport` (or simply want the
+module present): install the KeeneticOS component **"Модули ядра для
+Netfilter" (Kernel modules for Netfilter)** - it appears in the component
+list once OPKG/Entware is enabled, adds `xt_multiport.ko` and other
+netfilter modules to `/lib/modules/<kernel>/`, and the next zapret2 start
+loads it automatically. Kernel modules must match the KeeneticOS kernel,
+which is why they come from the OS component and not from an Entware
+package. The same logic is carried by the zator overlay for official
+zapret2 builds.
+
 ## Build
 
 Releases are built by the `build-fork` workflow (version default:
